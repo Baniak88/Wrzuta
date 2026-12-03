@@ -1,3 +1,5 @@
+@file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+
 package pl.wrzuta
 
 import android.app.PictureInPictureParams
@@ -37,6 +39,11 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.ui.PlayerView
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
@@ -113,35 +120,49 @@ class MainActivity : ComponentActivity() {
         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
-    private fun play(video: Video): Boolean {
-        val player = controller ?: run {
-            notice = R.string.player_unavailable
-            return false
-        }
-        val kind = mediaKind(video.url) ?: return false
-        val playbackUri = if (video.url == Catalog.sample.url) {
-            "android.resource://$packageName/${R.raw.bunny_trailer}"
-        } else video.url
+    private fun play(video: Video, source: PlaybackSource, player: Player, position: Long = 0L) {
         val item = MediaItem.Builder()
-            .setUri(playbackUri)
+            .setUri(source.url)
             .setMediaId(video.url)
-            .setMediaMetadata(MediaMetadata.Builder().setTitle(video.title)
-                .setArtist(video.channel).setArtworkUri(video.image.takeIf(String::isNotBlank)?.toUri()).build())
-        when (kind) {
+            .setMediaMetadata(
+                MediaMetadata.Builder().setTitle(video.title).setArtist(video.channel)
+                    .setArtworkUri(video.image.takeIf(String::isNotBlank)?.toUri())
+                    .setExtras(source.audioUrl?.let { Bundle().apply { putString(SEPARATE_AUDIO_URL, it) } })
+                    .build()
+            )
+        when (source.kind) {
             MediaKind.HLS -> item.setMimeType(MimeTypes.APPLICATION_M3U8)
             MediaKind.DASH -> item.setMimeType(MimeTypes.APPLICATION_MPD)
             MediaKind.PROGRESSIVE -> Unit
         }
-        if (video.captionUrl.isNotBlank()) {
-            item.setSubtitleConfigurations(listOf(MediaItem.SubtitleConfiguration.Builder(video.captionUrl.toUri())
-                .setMimeType(MimeTypes.TEXT_VTT).setSelectionFlags(androidx.media3.common.C.SELECTION_FLAG_DEFAULT)
-                .build()))
+        val subtitles = source.captions.map { caption ->
+            MediaItem.SubtitleConfiguration.Builder(caption.url.toUri())
+                .setMimeType(MimeTypes.TEXT_VTT)
+                .setLanguage(caption.language.takeIf(String::isNotBlank))
+                .setSelectionFlags(if (caption.language.isBlank()) androidx.media3.common.C.SELECTION_FLAG_DEFAULT else 0)
+                .build()
         }
-        player.setMediaItem(item.build())
+        item.setSubtitleConfigurations(subtitles)
+        player.setMediaItem(item.build(), position)
         player.prepare()
         player.play()
         model.watched(video)
-        return true
+    }
+
+    private fun directSource(video: Video): PlaybackSource {
+        val uri = if (video.url == Catalog.sample.url) {
+            "android.resource://$packageName/${R.raw.bunny_trailer}"
+        } else video.url
+        return PlaybackSource(
+            uri, mediaKind(video.url) ?: error("Invalid media URL"),
+            captions = listOfNotNull(video.captionUrl.takeIf(String::isNotBlank)?.let { StreamCaption(it, "") })
+        )
+    }
+
+    private fun playInBackground() {
+        controller?.play()
+        backgroundAudio = true
+        moveTaskToBack(true)
     }
 
     @OptIn(ExperimentalMaterial3Api::class)
@@ -178,12 +199,43 @@ class MainActivity : ComponentActivity() {
             var channelName by rememberSaveableValue("")
             var shortLoaded by remember { mutableStateOf(false) }
             val selected by model.selection.collectAsStateWithLifecycle()
-            LaunchedEffect(selected) {
-                val video = selected
-                if (video != null && !video.direct && youtubeVideoId(video.url) != null) {
-                    controller?.pause()
-                    model.watched(video)
+            var retry by remember(selected?.url) { mutableIntStateOf(0) }
+            var seekOnRetry by remember { mutableLongStateOf(0) }
+            var resolving by remember { mutableStateOf(false) }
+            var streamFailed by remember { mutableStateOf(false) }
+
+            LaunchedEffect(selected?.url, player, retry) {
+                streamFailed = false
+                val video = selected ?: return@LaunchedEffect
+                val session = player ?: return@LaunchedEffect
+                val position = seekOnRetry
+                seekOnRetry = 0
+                val attempt = retry
+                if (session.currentMediaItem?.mediaId == video.url && session.playerError == null &&
+                    session.playbackState != Player.STATE_ENDED) return@LaunchedEffect
+                resolving = true
+                try {
+                    val source = if (video.direct) directSource(video)
+                    else withContext(Dispatchers.IO) { youtubeStreams(video.url, attempt) }
+                    play(video, source, session, position)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    streamFailed = true
+                    fullscreen = false
+                } finally {
+                    resolving = false
                 }
+            }
+            val retryPlayback = {
+                if (selected != null && player != null) {
+                    seekOnRetry = if (playback.mediaId == selected?.url) player.currentPosition else 0L
+                    retry++
+                } else {
+                    player?.prepare()
+                    player?.play()
+                }
+                Unit
             }
             val favourites by model.favourites.collectAsStateWithLifecycle(emptyList())
             val history by model.history.collectAsStateWithLifecycle(emptyList())
@@ -213,16 +265,16 @@ class MainActivity : ComponentActivity() {
                     else -> tab = Tab.HOME.name
                 }
             }
-            if ((fullscreen || pip) && player != null) {
+            if ((fullscreen || pip) && player != null && !resolving) {
                 FullPlayer(
                     player, playback, pip, window,
                     onClose = { fullscreen = false },
                     onPip = ::openPip,
                     onBackground = {
-                        backgroundAudio = true
                         fullscreen = false
-                        moveTaskToBack(true)
-                    }
+                        playInBackground()
+                    },
+                    onRetry = retryPlayback
                 )
                 return@MaterialTheme
             }
@@ -241,7 +293,7 @@ class MainActivity : ComponentActivity() {
                 },
                 bottomBar = {
                     Column {
-                        if (player != null && playback.title.isNotBlank()) {
+                        if (player != null && playback.title.isNotBlank() && playback.mediaId != selected?.url) {
                             Row(
                                 Modifier.fillMaxWidth().background(scheme.surfaceVariant)
                                     .clickable { fullscreen = true }.padding(horizontal = 12.dp),
@@ -289,10 +341,13 @@ class MainActivity : ComponentActivity() {
                         video != null -> VideoDetails(
                             video, favourites.any { it.url == video.url },
                             subscriptions.any { it.url == video.channelUrl },
+                            player = player?.takeIf { playback.mediaId == video.url },
+                            loading = resolving || player == null || (playback.mediaId == video.url && playback.buffering),
+                            failed = streamFailed || (playback.mediaId == video.url && playback.error),
                             onBack = { model.selection.value = null },
-                            onPlay = {
-                                if (play(video)) fullscreen = true
-                            },
+                            onRetry = retryPlayback,
+                            onFullscreen = { fullscreen = true },
+                            onBackground = ::playInBackground,
                             onFavourite = { model.favourite(video) },
                             onSubscribe = { model.subscribe(video, subscriptions.any { it.url == video.channelUrl }) }
                         )
@@ -391,11 +446,13 @@ class MainActivity : ComponentActivity() {
 
             if (settings) ThemeDialog(theme, model::setTheme) { settings = false }
             if (linkDialog) DirectLinkDialog({ linkDialog = false }) { url, caption ->
-                val title = URI(url).path.substringAfterLast('/').ifBlank { getString(R.string.direct_stream) }
-                if (play(Video(url, title, direct = true, captionUrl = caption))) {
-                    linkDialog = false
-                    fullscreen = true
-                }
+                val id = youtubeVideoId(url)
+                val title = if (id == null) URI(url).path.substringAfterLast('/').ifBlank { getString(R.string.direct_stream) }
+                else getString(R.string.youtube_video)
+                player?.pause()
+                model.selection.value = Video(url, title, direct = id == null, captionUrl = caption,
+                    shorts = id != null && URI(url).path.startsWith("/shorts/"))
+                linkDialog = false
             }
         }
     }
@@ -428,7 +485,7 @@ private fun FeedList(feed: Feed, empty: Int, onRetry: () -> Unit, portrait: Bool
         if (feed.videos.isEmpty() && !feed.loading && !feed.failed) item { Text(stringResource(empty)) }
         items(feed.videos, key = Video::url) { video ->
             ElevatedCard(onClick = { onOpen(video) }, modifier = Modifier.fillMaxWidth()) {
-                VideoArtwork(video, if (portrait) 1f else 1.78f)
+                VideoArtwork(video, if (portrait) 1.25f else 16f / 9f, playBadge = true)
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(video.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     if (video.channel.isNotBlank()) Text(video.channel, style = MaterialTheme.typography.bodySmall)
@@ -439,12 +496,18 @@ private fun FeedList(feed: Feed, empty: Int, onRetry: () -> Unit, portrait: Bool
 }
 
 @Composable
-private fun VideoArtwork(video: Video, ratio: Float) {
+private fun VideoArtwork(video: Video, ratio: Float, playBadge: Boolean = false) {
     Box(Modifier.fillMaxWidth().aspectRatio(ratio).background(MaterialTheme.colorScheme.surfaceVariant)) {
         if (video.url == Catalog.sample.url || video.image.isNotBlank()) AsyncImage(
             model = if (video.url == Catalog.sample.url) R.drawable.bunny_frame else video.image, contentDescription = null,
             modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop
         )
+        if (playBadge) Surface(
+            Modifier.align(Alignment.Center), shape = androidx.compose.foundation.shape.CircleShape,
+            color = Color.Black.copy(alpha = .62f), contentColor = Color.White
+        ) {
+            Text("▶", Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
+        }
         val duration = durationLabel(video.duration)
         if (duration.isNotBlank()) Text(
             duration, Modifier.align(Alignment.BottomEnd).padding(8.dp)
@@ -455,27 +518,60 @@ private fun VideoArtwork(video: Video, ratio: Float) {
 }
 
 @Composable
-private fun VideoDetails(video: Video, favourite: Boolean, subscribed: Boolean, onBack: () -> Unit,
-                         onPlay: () -> Unit, onFavourite: () -> Unit, onSubscribe: () -> Unit) {
+private fun VideoDetails(
+    video: Video,
+    favourite: Boolean,
+    subscribed: Boolean,
+    player: Player?,
+    loading: Boolean,
+    failed: Boolean,
+    onBack: () -> Unit,
+    onRetry: () -> Unit,
+    onFullscreen: () -> Unit,
+    onBackground: () -> Unit,
+    onFavourite: () -> Unit,
+    onSubscribe: () -> Unit
+) {
     LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             TextButton(onBack) { Text(stringResource(R.string.back)) }
-            if (video.direct) {
-                VideoArtwork(video, if (video.shorts) 1f else 1.78f)
-            } else {
-                val videoId = youtubeVideoId(video.url)
-                if (videoId != null) YouTubePlayer(videoId, video.shorts)
-                else Text(stringResource(R.string.youtube_embed_unavailable))
+            val ratio = if (video.shorts) .78f else 16f / 9f
+            Surface(shape = MaterialTheme.shapes.large) {
+                Box {
+                    if (player == null || failed) VideoArtwork(video, ratio)
+                    else AndroidView(
+                        factory = { context -> PlayerView(context) },
+                        modifier = Modifier.fillMaxWidth().aspectRatio(ratio),
+                        onRelease = { it.player = null },
+                        update = { if (it.player !== player) it.player = player }
+                    )
+                    if (loading && !failed) CircularProgressIndicator(
+                        Modifier.align(Alignment.Center), color = Color.White
+                    )
+                }
+            }
+        }
+        if (failed) item {
+            Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.errorContainer) {
+                Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.playback_error), Modifier.weight(1f))
+                    TextButton(onRetry) { Text(stringResource(R.string.retry)) }
+                }
             }
         }
         item {
             Text(video.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             if (video.channel.isNotBlank()) Text(video.channel, style = MaterialTheme.typography.titleSmall)
         }
+        if (player != null && !failed) item {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onFullscreen) { Text(stringResource(R.string.fullscreen)) }
+                FilledTonalButton(onBackground) { Text(stringResource(R.string.background_audio)) }
+            }
+        }
         item {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (video.direct) Button(onPlay) { Text(stringResource(R.string.play)) }
                 OutlinedButton(onFavourite) { Text(stringResource(if (favourite) R.string.unfavourite else R.string.favourite)) }
                 if (video.channelUrl.isNotBlank()) OutlinedButton(onSubscribe) {
                     Text(stringResource(if (subscribed) R.string.unsubscribe else R.string.subscribe))
@@ -515,7 +611,8 @@ private fun DirectLinkDialog(dismiss: () -> Unit, onOpen: (String, String) -> Un
         uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.rawUserInfo == null &&
             uri.path.endsWith(".vtt", ignoreCase = true)
     }.getOrDefault(false)
-    val valid = mediaKind(input.trim()) != null && validCaption
+    val youtubeLink = youtubeVideoId(input.trim()) != null
+    val valid = youtubeLink || (mediaKind(input.trim()) != null && validCaption)
     AlertDialog(
         onDismissRequest = dismiss,
         title = { Text(stringResource(R.string.open_link)) },
@@ -524,11 +621,11 @@ private fun DirectLinkDialog(dismiss: () -> Unit, onOpen: (String, String) -> Un
                 Text(stringResource(R.string.authorized_link))
                 OutlinedTextField(input, { input = it }, singleLine = true,
                     label = { Text(stringResource(R.string.media_url)) })
-                OutlinedTextField(caption, { caption = it }, singleLine = true,
+                if (!youtubeLink) OutlinedTextField(caption, { caption = it }, singleLine = true,
                     label = { Text(stringResource(R.string.caption_url)) })
             }
         },
-        confirmButton = { TextButton({ onOpen(input.trim(), captionUrl) }, enabled = valid) { Text(stringResource(R.string.play)) } },
+        confirmButton = { TextButton({ onOpen(input.trim(), if (youtubeLink) "" else captionUrl) }, enabled = valid) { Text(stringResource(R.string.play)) } },
         dismissButton = { TextButton(dismiss) { Text(stringResource(R.string.cancel)) } }
     )
 }

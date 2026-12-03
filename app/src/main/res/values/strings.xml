@@ -37,7 +37,7 @@
     <string name="dark">Dark</string>
     <string name="media_url">HTTPS media URL</string>
     <string name="caption_url">WebVTT URL (optional)</string>
-    <string name="authorized_link">Enter a direct media link you have permission to play.</string>
+    <string name="authorized_link">Paste a YouTube video, Shorts or direct media link.</string>
     <string name="restore_screen">Restore screen</string>
     <string name="unlock">Unlock controls</string>
     <string name="minimize">Minimize</string>
@@ -54,5 +54,6 @@
     <string name="no_other_tracks">No other tracks are available.</string>
     <string name="track_number">Track %1$d</string>
     <string name="background_audio">Background audio</string>
-    <string name="youtube_embed_unavailable">YouTube could not play this video here. Embedding may be disabled, or the connection may be unavailable.</string>
+    <string name="fullscreen">Full screen</string>
+    <string name="youtube_video">YouTube video</string>
 </resources>

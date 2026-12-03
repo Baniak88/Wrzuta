@@ -37,7 +37,7 @@
     <string name="dark">Ciemny</string>
     <string name="media_url">Adres HTTPS pliku lub strumienia</string>
     <string name="caption_url">Adres WebVTT (opcjonalnie)</string>
-    <string name="authorized_link">Wpisz bezpośredni link do materiału, który masz prawo odtwarzać.</string>
+    <string name="authorized_link">Wklej link do filmu, Shorts lub bezpośredniego strumienia.</string>
     <string name="restore_screen">Przywróć ekran</string>
     <string name="unlock">Odblokuj sterowanie</string>
     <string name="minimize">Minimalizuj</string>
@@ -54,5 +54,6 @@
     <string name="no_other_tracks">Brak innych ścieżek.</string>
     <string name="track_number">Ścieżka %1$d</string>
     <string name="background_audio">Dźwięk w tle</string>
-    <string name="youtube_embed_unavailable">Nie udało się odtworzyć tego filmu. YouTube może blokować jego osadzanie lub połączenie jest niedostępne.</string>
+    <string name="fullscreen">Pełny ekran</string>
+    <string name="youtube_video">Film z YouTube</string>
 </resources>

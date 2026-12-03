@@ -25,6 +25,8 @@ import androidx.media3.common.Tracks
 import androidx.media3.ui.PlayerView
 
 internal data class Playback(
+    val mediaId: String = "",
+    val buffering: Boolean = false,
     val title: String = "",
     val playing: Boolean = false,
     val error: Boolean = false,
@@ -35,6 +37,8 @@ internal data class Playback(
 @Composable
 internal fun rememberPlayback(player: Player?): Playback {
     fun current() = if (player == null) Playback() else Playback(
+        mediaId = player.currentMediaItem?.mediaId.orEmpty(),
+        buffering = player.playbackState == Player.STATE_BUFFERING,
         title = player.currentMediaItem?.mediaMetadata?.title?.toString().orEmpty(),
         playing = player.playWhenReady && player.playbackState != Player.STATE_ENDED && player.playerError == null,
         error = player.playerError != null,
@@ -57,7 +61,7 @@ internal fun rememberPlayback(player: Player?): Playback {
 
 @Composable
 internal fun FullPlayer(player: Player, playback: Playback, pip: Boolean, window: Window,
-                        onClose: () -> Unit, onPip: () -> Unit, onBackground: () -> Unit) {
+                        onClose: () -> Unit, onPip: () -> Unit, onBackground: () -> Unit, onRetry: () -> Unit) {
     var controls by remember { mutableStateOf(true) }
     var locked by remember { mutableStateOf(false) }
     var blackout by remember { mutableStateOf(false) }
@@ -135,7 +139,7 @@ internal fun FullPlayer(player: Player, playback: Playback, pip: Boolean, window
                     }
                     if (playback.error) Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(stringResource(R.string.playback_error), Modifier.weight(1f))
-                        TextButton({ player.prepare(); player.play() }, colors = whiteButtons()) {
+                        TextButton(onRetry, colors = whiteButtons()) {
                             Text(stringResource(R.string.retry))
                         }
                     }

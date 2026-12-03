@@ -1,9 +1,15 @@
+@file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+
 package pl.wrzuta
 
 import android.app.PendingIntent
 import android.content.Intent
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -17,9 +23,20 @@ class PlaybackService : MediaSessionService() {
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
+        val sources = DefaultMediaSourceFactory(this)
         val player = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(object : MediaSource.Factory by sources {
+                override fun createMediaSource(mediaItem: MediaItem): MediaSource {
+                    val video = sources.createMediaSource(mediaItem)
+                    val audioUri = mediaItem.mediaMetadata.extras?.getString(SEPARATE_AUDIO_URL)
+                        ?: return video
+                    val audio = sources.createMediaSource(MediaItem.fromUri(audioUri))
+                    return MergingMediaSource(true, true, video, audio)
+                }
+            })
             .setAudioAttributes(audio, true)
             .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
         val controls = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),

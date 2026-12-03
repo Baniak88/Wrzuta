@@ -5,6 +5,15 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class YouTubePlayerTest {
+    @Test fun retryCanChooseAnAlternateStream() {
+        val primary = PlaybackSource("https://example.org/adaptive.m3u8", MediaKind.HLS)
+        val fallback = PlaybackSource("https://example.org/progressive.mp4")
+        val variants = listOf(primary, fallback)
+        assertEquals(primary, chooseVariant(variants, 0))
+        assertEquals(fallback, chooseVariant(variants, 1))
+        assertEquals(primary, chooseVariant(variants, 2))
+    }
+
     @Test fun parsesSupportedVideoLinks() {
         val id = "aqz-KE-bpKQ"
         assertEquals(id, youtubeVideoId("https://www.youtube.com/watch?v=$id&t=2"))
