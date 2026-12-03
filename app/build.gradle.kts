@@ -19,6 +19,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
         isCoreLibraryDesugaringEnabled = true
     }
+    testOptions.unitTests.all { test ->
+        test.testLogging.showStandardStreams = project.hasProperty("live")
+        if (!project.hasProperty("live")) test.exclude("**/LiveBenchmark*")
+    }
     packaging.resources.excludes += setOf("META-INF/DEPENDENCIES", "META-INF/INDEX.LIST")
 }
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
