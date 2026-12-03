@@ -92,6 +92,14 @@ internal fun Artwork(model: Any?, modifier: Modifier = Modifier) {
 
 @Composable
 internal fun DurationBadge(video: Video, modifier: Modifier = Modifier) {
+    if (video.duration < 0 && !video.direct) {
+        Text(
+            stringResource(R.string.live), modifier.padding(8.dp).clip(RoundedCornerShape(6.dp))
+                .background(Color(0xFFE53935)).padding(horizontal = 6.dp, vertical = 2.dp),
+            color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold
+        )
+        return
+    }
     val duration = durationLabel(video.duration)
     if (duration.isNotBlank()) Text(
         duration, modifier.padding(8.dp).clip(RoundedCornerShape(6.dp))
@@ -255,9 +263,10 @@ internal fun ChannelBubble(name: String, image: String, subtitle: String, onOpen
 
 /** YouTube-style feed row: full-width thumbnail, channel avatar, title and metadata. */
 @Composable
-internal fun VideoRow(video: Video, onOpen: () -> Unit, onChannel: (() -> Unit)? = null) {
-    Column(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(18.dp))) {
+internal fun VideoRow(video: Video, onOpen: () -> Unit, onChannel: (() -> Unit)? = null, edgeToEdge: Boolean = false) {
+    Column(Modifier.fillMaxWidth().clickable(onClick = onOpen)
+        .padding(horizontal = if (edgeToEdge) 0.dp else 16.dp, vertical = if (edgeToEdge) 6.dp else 8.dp)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(if (edgeToEdge) 0.dp else 18.dp))) {
             Artwork(video.artwork(large = true), Modifier.fillMaxSize())
             DurationBadge(video, Modifier.align(Alignment.BottomEnd))
             if (video.shorts) Text(
@@ -266,7 +275,8 @@ internal fun VideoRow(video: Video, onOpen: () -> Unit, onChannel: (() -> Unit)?
                 color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold
             )
         }
-        Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.Top) {
+        Row(Modifier.padding(top = 10.dp, start = if (edgeToEdge) 12.dp else 0.dp, end = if (edgeToEdge) 12.dp else 0.dp,
+            bottom = if (edgeToEdge) 10.dp else 0.dp), verticalAlignment = Alignment.Top) {
             if (video.channel.isNotBlank()) {
                 Avatar(video.channel, video.avatar, 36.dp,
                     if (onChannel != null && video.channelUrl.isNotBlank()) Modifier.clickable(onClick = onChannel) else Modifier)

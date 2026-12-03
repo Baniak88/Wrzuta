@@ -15,6 +15,12 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 The repository pins Gradle 8.11.1, Android Gradle Plugin 8.9.3, Kotlin 2.1.21, Compose BOM 2025.05.01, Media3 1.7.1, Room 2.7.2 and NewPipe Extractor v0.27.1.
 
+## What's new in 1.8
+
+- The home screen follows the YouTube app: a Wrzuta app bar with link, search and settings, category chips (All, Music, Gaming, Live, News, Sports, Podcasts, Movies, Cooking, Science), and a feed of full-width videos. The Shorts, Continue watching and channel shelves sit between the feed's videos. Sections placed after the feed in Settings appear between its videos. The banner, poster carousel and "Paste & play" card are off by default and can be turned on.
+- Live streams carry a red LIVE badge.
+- During playback the title bar and controls hide 3 seconds after the last touch, in full screen and on the watch page.
+
 ## What's new in 1.7
 
 - New launcher icon: a white "W" with a play mark on the Wrzuta green.

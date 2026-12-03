@@ -19,6 +19,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -46,6 +47,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -487,6 +489,9 @@ class MainActivity : ComponentActivity() {
                                 HomeScreen(
                                     feed, shorts, history, favourites,
                                     model.sections.collectAsStateWithLifecycle().value, promoHidden,
+                                    category = model.category.collectAsStateWithLifecycle().value,
+                                    categoryFeed = model.categoryFeed.collectAsStateWithLifecycle().value,
+                                    onCategory = model::selectCategory,
                                     onRefresh = { model.refreshHome() },
                                     onOpen = open,
                                     onPlay = { item -> openVideo(item) },
@@ -495,6 +500,7 @@ class MainActivity : ComponentActivity() {
                                     onChannel = openChannel,
                                     onPromo = { linkDialog = true },
                                     onHidePromo = model::hidePromo,
+                                    onSearch = { tab = Tab.SEARCH.name },
                                     onMenu = { settings = true }
                                 )
                             }
@@ -755,6 +761,28 @@ private fun PauseGlyph() {
     }
 }
 
+private val categoryLabels = listOf(
+    R.string.chip_all, R.string.chip_music, R.string.chip_gaming, R.string.chip_live, R.string.chip_news,
+    R.string.chip_sport, R.string.chip_podcasts, R.string.chip_movies, R.string.chip_cooking, R.string.chip_science
+)
+
+/** YouTube-style app bar: logo on the left, link, search and settings on the right. */
+@Composable
+private fun HomeTopBar(onLink: () -> Unit, onSearch: () -> Unit, onMenu: () -> Unit) {
+    Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).statusBarsPadding()
+        .padding(start = 14.dp, end = 4.dp).height(52.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(width = 32.dp, height = 23.dp).clip(RoundedCornerShape(7.dp)).background(Green),
+            contentAlignment = Alignment.Center) {
+            Icon(Icons.Filled.PlayArrow, null, Modifier.size(18.dp), tint = Color.White)
+        }
+        Text(stringResource(R.string.app_name), Modifier.padding(start = 6.dp).weight(1f), fontSize = 21.sp,
+            fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.6).sp)
+        IconButton(onLink) { Icon(Icons.Filled.Add, stringResource(R.string.open_link)) }
+        IconButton(onSearch) { Icon(Icons.Filled.Search, stringResource(R.string.search)) }
+        IconButton(onMenu) { Icon(Icons.Filled.Settings, stringResource(R.string.settings)) }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun HomeScreen(
@@ -764,6 +792,9 @@ private fun HomeScreen(
     favourites: List<Video>,
     sections: List<HomeSection>,
     promoHidden: Boolean,
+    category: String,
+    categoryFeed: Feed,
+    onCategory: (String) -> Unit,
     onRefresh: () -> Unit,
     onOpen: (Video) -> Unit,
     onPlay: (Video) -> Unit,
@@ -772,80 +803,119 @@ private fun HomeScreen(
     onChannel: (String, String, String) -> Unit,
     onPromo: () -> Unit,
     onHidePromo: () -> Unit,
+    onSearch: () -> Unit,
     onMenu: () -> Unit
 ) {
     val online = feed.videos.filterNot { it.direct }
     val visible = sections.filter { it.visible }.map { it.id }
-    val heroVisible = HomeSection.HERO in visible
-    // The banner rotates through the first few films; the local sample only appears when nothing loaded.
     val heroes = (if (online.isEmpty()) feed.videos.ifEmpty { listOf(Catalog.sample) } else online.filterNot(Video::shorts))
-        .take(if (heroVisible) 5 else 0)
-    val rest = online.filterNot { video -> heroes.any { it.url == video.url } }
-    val popular = rest.take(12)
-    val recommended = rest.drop(12)
+        .take(if (HomeSection.HERO in visible && category.isEmpty()) 5 else 0)
+    val videos = if (category.isNotEmpty()) categoryFeed.videos
+    else online.filterNot { video -> heroes.any { it.url == video.url } }.ifEmpty { feed.videos }
+    val popular = videos.take(12)
     val channels = online.filter { it.channelUrl.isNotBlank() }.groupBy(Video::channelUrl).values
         .sortedByDescending { it.size }.take(12)
+    val active = if (category.isNotEmpty()) categoryFeed else feed
     val listState = rememberLazyListState()
-    val scrolled by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 120 } }
-    Box(Modifier.fillMaxSize()) {
-        PullToRefreshBox(feed.loading && online.isNotEmpty(), onRefresh) {
-            LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 20.dp)) {
-                if (!heroVisible) item(key = "header") { HomeHeader(onMenu, onImage = false) }
-                if (feed.failed) item(key = "error") { ErrorRow(onRefresh) }
-                visible.forEach { id ->
-                    when (id) {
-                        HomeSection.HERO -> if (heroes.isNotEmpty()) item(key = id) {
-                            HeroPager(heroes, favourites, loading = feed.loading && online.isEmpty(),
-                                onPlay = onPlay, onInfo = onOpen, onFavourite = onFavourite, onMenu = onMenu)
-                        }
-                        HomeSection.PROMO -> if (!promoHidden) item(key = id) { PromoCard(onPromo, onHidePromo) }
-                        HomeSection.POPULAR -> item(key = id) {
-                            SectionHeader(stringResource(R.string.popular), { onSeeAll("popular") }.takeIf { popular.size > 3 })
-                            LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                                if (popular.isEmpty() && feed.loading) items(4) {
-                                    Skeleton(Modifier.size(168.dp, 212.dp).clip(RoundedCornerShape(20.dp)))
-                                }
-                                items(popular, key = Video::url) { PosterCard(it, { onOpen(it) }) }
-                            }
-                        }
-                        HomeSection.CONTINUE -> if (history.isNotEmpty()) item(key = id) {
-                            SectionHeader(stringResource(R.string.continue_watching))
-                            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                items(history.take(12), key = Video::url) { RoundCard(it, it.channel, { onOpen(it) }) }
-                            }
-                        }
-                        HomeSection.CHANNELS -> if (channels.size >= 2) item(key = id) {
-                            SectionHeader(stringResource(R.string.channels))
-                            LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                                items(channels, key = { it.first().channelUrl }) { videos ->
-                                    val first = videos.first()
-                                    ChannelBubble(first.channel, videos.firstNotNullOfOrNull { it.avatar.ifBlank { null } }.orEmpty(),
-                                        stringResource(R.string.videos_count, videos.size)) {
-                                        onChannel(first.channelUrl, first.channel, first.avatar)
-                                    }
-                                }
-                            }
-                        }
-                        HomeSection.SHORTS -> if (shorts.videos.isNotEmpty()) item(key = id) {
-                            SectionHeader(stringResource(R.string.shorts), { onSeeAll("shorts") })
-                            LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                items(shorts.videos.take(12), key = Video::url) { ShortCard(it, { onOpen(it) }, Modifier.width(132.dp)) }
-                            }
-                        }
-                        HomeSection.RECOMMENDED -> if (recommended.isNotEmpty()) {
-                            item(key = id) { SectionHeader(stringResource(R.string.recommended)) }
-                            items(recommended, key = { "rec:" + it.url }) { video ->
-                                VideoRow(video, { onOpen(video) }, { onChannel(video.channelUrl, video.channel, video.avatar) })
-                            }
+    LaunchedEffect(category) { listState.scrollToItem(0) }
+    val labels = categoryLabels.map { stringResource(it) }
+
+    fun LazyListScope.video(video: Video, key: String) = item(key = key) {
+        VideoRow(video, { onOpen(video) }, { onChannel(video.channelUrl, video.channel, video.avatar) }, edgeToEdge = true)
+    }
+
+    fun LazyListScope.shelf(id: String) {
+        when (id) {
+            HomeSection.HERO -> if (heroes.isNotEmpty()) item(key = id) {
+                HeroPager(heroes, favourites, loading = feed.loading && online.isEmpty(),
+                    onPlay = onPlay, onInfo = onOpen, onFavourite = onFavourite, onMenu = onMenu, header = false)
+            }
+            HomeSection.PROMO -> if (!promoHidden) item(key = id) { PromoCard(onPromo, onHidePromo) }
+            HomeSection.POPULAR -> if (popular.isNotEmpty()) item(key = id) {
+                SectionHeader(stringResource(R.string.popular), { onSeeAll("popular") }.takeIf { popular.size > 3 })
+                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    items(popular, key = Video::url) { PosterCard(it, { onOpen(it) }) }
+                }
+            }
+            HomeSection.CONTINUE -> if (history.isNotEmpty()) item(key = id) {
+                SectionHeader(stringResource(R.string.continue_watching))
+                LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(history.take(12), key = Video::url) { RoundCard(it, it.channel, { onOpen(it) }) }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+            HomeSection.CHANNELS -> if (channels.size >= 2) item(key = id) {
+                SectionHeader(stringResource(R.string.channels))
+                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(channels, key = { it.first().channelUrl }) { group ->
+                        val first = group.first()
+                        ChannelBubble(first.channel, group.firstNotNullOfOrNull { it.avatar.ifBlank { null } }.orEmpty(),
+                            stringResource(R.string.videos_count, group.size)) {
+                            onChannel(first.channelUrl, first.channel, first.avatar)
                         }
                     }
                 }
+                Spacer(Modifier.height(8.dp))
+            }
+            HomeSection.SHORTS -> if (shorts.videos.isNotEmpty()) item(key = id) {
+                Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(24.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFFE53935)),
+                        contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.PlayArrow, null, Modifier.size(16.dp), tint = Color.White)
+                    }
+                    Text(stringResource(R.string.shorts), Modifier.padding(start = 8.dp).weight(1f),
+                        style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    TextButton({ onSeeAll("shorts") }) {
+                        Text(stringResource(R.string.see_all), color = MaterialTheme.colorScheme.onBackground)
+                    }
+                }
+                LazyRow(Modifier.padding(top = 4.dp, bottom = 12.dp), contentPadding = PaddingValues(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(shorts.videos.take(12), key = Video::url) { ShortCard(it, { onOpen(it) }, Modifier.width(160.dp)) }
+                }
             }
         }
-        // Solid bar behind the clock once the content scrolls under it.
-        val scrim by androidx.compose.animation.core.animateFloatAsState(if (scrolled || !heroVisible) 1f else 0f, label = "scrim")
-        Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars)
-            .background(MaterialTheme.colorScheme.background.copy(alpha = scrim)))
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        HomeTopBar(onPromo, onSearch, onMenu)
+        PullToRefreshBox(active.loading && active.videos.isNotEmpty(), {
+            if (category.isEmpty()) onRefresh() else onCategory(category)
+        }) {
+            LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 16.dp)) {
+                item(key = "chips") {
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        labels.forEachIndexed { index, label ->
+                            val query = if (index == 0) "" else label
+                            GreenChip(label, category == query) { onCategory(query) }
+                        }
+                    }
+                }
+                if (active.failed) item(key = "error") { ErrorRow { if (category.isEmpty()) onRefresh() else onCategory(category) } }
+                if (active.loading && videos.isEmpty()) item(key = "loading") { SkeletonRows(3) }
+                if (category.isNotEmpty()) {
+                    if (!active.loading && !active.failed && videos.isEmpty()) item(key = "empty") {
+                        EmptyText(stringResource(R.string.no_results))
+                    }
+                    videos.forEach { video(it, "cat:" + it.url) }
+                    return@LazyColumn
+                }
+                // Shelves above the feed stay on top; shelves after it are placed between its videos.
+                val feedIndex = visible.indexOf(HomeSection.RECOMMENDED)
+                val before = if (feedIndex < 0) visible else visible.take(feedIndex)
+                val after = if (feedIndex < 0) emptyList() else visible.drop(feedIndex + 1)
+                before.forEach { shelf(it) }
+                if (feedIndex >= 0) {
+                    val chunks = videos.chunked(4)
+                    chunks.forEachIndexed { index, chunk ->
+                        chunk.forEach { video(it, "feed:" + it.url) }
+                        after.getOrNull(index)?.let { shelf(it) }
+                    }
+                    after.drop(chunks.size).forEach { shelf(it) }
+                }
+            }
+        }
     }
 }
 
@@ -904,7 +974,8 @@ private fun HeroPager(
     onPlay: (Video) -> Unit,
     onInfo: (Video) -> Unit,
     onFavourite: (Video) -> Unit,
-    onMenu: () -> Unit
+    onMenu: () -> Unit,
+    header: Boolean = true
 ) {
     val pager = rememberPagerState { videos.size }
     // Rotate the banner every few seconds unless the user is swiping it.
@@ -917,7 +988,7 @@ private fun HeroPager(
     val background = MaterialTheme.colorScheme.background
     val video = videos[pager.currentPage.coerceIn(0, videos.lastIndex)]
     val favourite = favourites.any { it.url == video.url }
-    Box(Modifier.fillMaxWidth().height(540.dp)) {
+    Box(Modifier.fillMaxWidth().height(if (header) 540.dp else 420.dp)) {
         HorizontalPager(pager, Modifier.fillMaxSize()) { page ->
             if (loading) Skeleton(Modifier.fillMaxSize())
             else HeroArtwork(videos[page], Modifier.fillMaxSize().clickable { onInfo(videos[page]) })
@@ -926,7 +997,7 @@ private fun HeroPager(
             0f to Color.Black.copy(alpha = .6f), .22f to Color.Transparent, .5f to Color.Transparent,
             .78f to background.copy(alpha = .95f), 1f to background
         )))
-        HomeHeader(onMenu, onImage = true)
+        if (header) HomeHeader(onMenu, onImage = true)
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
             val meta = listOfNotNull(video.channel.ifBlank { null }, durationLabel(video.duration).ifBlank { null },
@@ -1181,6 +1252,7 @@ private fun VideoDetails(
                         setShowPreviousButton(false)
                         setShowNextButton(false)
                         keepScreenOn = true
+                        controllerShowTimeoutMs = 3000
                         setFullscreenButtonClickListener { onFullscreen() }
                         // YouTube watch page: swipe the video down to minimize, up for full screen.
                         installGestures(player, seekLabel, { hint = it }, onSwipeDown = onBack, onSwipeUp = onFullscreen)

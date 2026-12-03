@@ -81,7 +81,9 @@ data class HomeSection(val id: String, val visible: Boolean = true) {
         const val CHANNELS = "channels"
         const val SHORTS = "shorts"
         const val RECOMMENDED = "recommended"
-        val defaults = listOf(HERO, PROMO, POPULAR, CONTINUE, CHANNELS, SHORTS, RECOMMENDED).map { HomeSection(it) }
+        /** YouTube-like default: the video feed, with shelves placed between its videos; banner and card off. */
+        val defaults = listOf(RECOMMENDED, SHORTS, CONTINUE, CHANNELS).map { HomeSection(it) } +
+            listOf(POPULAR, HERO, PROMO).map { HomeSection(it, visible = false) }
 
         /** Reads "id:1,id:0" keeping unknown ids out and appending sections added in newer versions. */
         fun parse(text: String?): List<HomeSection> {
@@ -89,6 +91,7 @@ data class HomeSection(val id: String, val visible: Boolean = true) {
                 val id = entry.substringBefore(':')
                 if (defaults.none { it.id == id }) null else HomeSection(id, entry.substringAfter(':', "1") != "0")
             }.distinctBy(HomeSection::id)
+            if (saved.isEmpty()) return defaults
             return saved + defaults.filter { default -> saved.none { it.id == default.id } }
         }
 
@@ -148,7 +151,7 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
     val promoHidden = MutableStateFlow(preferences.getBoolean("promo_hidden", false))
     val autoplay = MutableStateFlow(preferences.getBoolean("autoplay", true))
     val details = MutableStateFlow<VideoDetailsInfo?>(null)
-    val sections = MutableStateFlow(HomeSection.parse(preferences.getString("home_sections", null)))
+    val sections = MutableStateFlow(HomeSection.parse(preferences.getString("home_sections_v2", null)))
     val language = MutableStateFlow(preferences.getString("language", "").orEmpty())
     val startTab = MutableStateFlow(preferences.getString("start_tab", "HOME").orEmpty())
     /** The video loaded in the player, so the mini player can reopen its watch page. */
@@ -186,7 +189,7 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setSections(value: List<HomeSection>) {
-        preferences.edit().putString("home_sections", HomeSection.format(value)).apply()
+        preferences.edit().putString("home_sections_v2", HomeSection.format(value)).apply()
         sections.value = value
         if (value.any { it.id == HomeSection.PROMO && it.visible }) {
             preferences.edit().putBoolean("promo_hidden", false).apply()
@@ -202,6 +205,35 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
     fun setStartTab(tab: String) {
         preferences.edit().putString("start_tab", tab).apply()
         startTab.value = tab
+    }
+
+    /** Selected home chip ("" = all) and its feed, cached per chip for the session. */
+    val category = MutableStateFlow("")
+    val categoryFeed = MutableStateFlow(Feed())
+    private val categoryResults = RecentResults<String, List<Video>>(16, 600_000)
+    private var categoryJob: kotlinx.coroutines.Job? = null
+
+    fun selectCategory(query: String) {
+        category.value = query
+        categoryJob?.cancel()
+        if (query.isEmpty()) return
+        categoryResults.get(query)?.let {
+            categoryFeed.value = Feed(it)
+            return
+        }
+        categoryJob = viewModelScope.launch {
+            categoryFeed.value = Feed(loading = true)
+            categoryFeed.value = try {
+                val videos = withContext(Dispatchers.IO) { Catalog.searchPage(query).videos }
+                categoryResults.put(query, videos)
+                prefetch(videos.firstOrNull())
+                Feed(videos)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                Feed(failed = true)
+            }
+        }
     }
 
     fun hidePromo() {

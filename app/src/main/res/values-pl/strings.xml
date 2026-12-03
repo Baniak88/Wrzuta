@@ -100,4 +100,15 @@
     <string name="move_up">Przesuń w górę</string>
     <string name="move_down">Przesuń w dół</string>
     <string name="reset_layout">Przywróć domyślny układ</string>
+    <string name="live">NA ŻYWO</string>
+    <string name="chip_all">Wszystkie</string>
+    <string name="chip_music">Muzyka</string>
+    <string name="chip_gaming">Gry</string>
+    <string name="chip_live">Na żywo</string>
+    <string name="chip_news">Wiadomości</string>
+    <string name="chip_sport">Sport</string>
+    <string name="chip_podcasts">Podcasty</string>
+    <string name="chip_movies">Filmy</string>
+    <string name="chip_cooking">Gotowanie</string>
+    <string name="chip_science">Nauka</string>
 </resources>

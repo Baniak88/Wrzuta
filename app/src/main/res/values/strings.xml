@@ -100,4 +100,15 @@
     <string name="move_up">Move up</string>
     <string name="move_down">Move down</string>
     <string name="reset_layout">Restore default layout</string>
+    <string name="live">LIVE</string>
+    <string name="chip_all">All</string>
+    <string name="chip_music">Music</string>
+    <string name="chip_gaming">Gaming</string>
+    <string name="chip_live">Live</string>
+    <string name="chip_news">News</string>
+    <string name="chip_sport">Sports</string>
+    <string name="chip_podcasts">Podcasts</string>
+    <string name="chip_movies">Movies</string>
+    <string name="chip_cooking">Cooking</string>
+    <string name="chip_science">Science</string>
 </resources>

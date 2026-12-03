@@ -32,6 +32,8 @@ class HomeSectionTest {
         assertEquals(listOf("shorts", "hero"), parsed.take(2).map { it.id })
         assertEquals(false, parsed.first().visible)
         assertEquals(HomeSection.defaults.size, parsed.size)
+        assertEquals(HomeSection.defaults.filter { it.id !in listOf("shorts", "hero") }.map { it.id },
+            parsed.drop(2).map { it.id })
         assertEquals(parsed, HomeSection.parse(HomeSection.format(parsed)))
     }
 

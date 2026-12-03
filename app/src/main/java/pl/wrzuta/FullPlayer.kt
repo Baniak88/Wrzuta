@@ -163,6 +163,7 @@ internal fun FullPlayer(
     var menu by remember { mutableStateOf(false) }
     var dialog by remember { mutableIntStateOf(0) }
     var hint by remember { mutableStateOf("") }
+    var playerView by remember { mutableStateOf<PlayerView?>(null) }
     var volumeSwipe by remember { mutableFloatStateOf(0f) }
     var hintVersion by remember { mutableIntStateOf(0) }
     val protected = (locked || blackout) && !pip
@@ -179,6 +180,15 @@ internal fun FullPlayer(
         if (hint.isNotEmpty()) {
             delay(800)
             hint = ""
+        }
+    }
+
+    // Like YouTube: the title bar and controls fade away 3 s after the last touch while playing.
+    LaunchedEffect(controls, menu, dialog, playback.playing, playback.error) {
+        if (controls && !menu && dialog == 0 && playback.playing && !playback.error) {
+            delay(3000)
+            playerView?.hideController()
+            controls = false
         }
     }
 
@@ -208,6 +218,8 @@ internal fun FullPlayer(
                     setShowNextButton(false)
                     setFullscreenButtonState(true)
                     setFullscreenButtonClickListener { onClose() }
+                    controllerShowTimeoutMs = 3000
+                    playerView = this
                     // Double tap seeks, swipes on the left/right edge set brightness/volume,
                     // a swipe down in the middle leaves full screen as in the YouTube app.
                     installGestures(player, seekLabel, ::showHint, onSwipeDown = onClose, onSwipeUp = null) { left, delta ->
