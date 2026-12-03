@@ -1,5 +1,6 @@
 package pl.wrzuta
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import okhttp3.OkHttpClient
@@ -9,6 +10,9 @@ import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.downloader.Downloader
 import org.schabi.newpipe.extractor.downloader.Request
 import org.schabi.newpipe.extractor.downloader.Response
+import org.schabi.newpipe.extractor.Image
+import org.schabi.newpipe.extractor.Page
+import org.schabi.newpipe.extractor.search.SearchExtractor
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import java.net.URI
 import java.util.Locale
@@ -27,8 +31,14 @@ data class Video(
     val direct: Boolean = false,
     val captionUrl: String = "",
     val favourite: Boolean = false,
-    val watchedAt: Long = 0
+    val watchedAt: Long = 0,
+    @ColumnInfo(defaultValue = "-1") val views: Long = -1,
+    @ColumnInfo(defaultValue = "''") val uploaded: String = "",
+    @ColumnInfo(defaultValue = "''") val avatar: String = ""
 )
+
+/** One page of results plus the opaque token needed to fetch the next one. */
+internal class ResultPage(val videos: List<Video>, val next: (() -> ResultPage)?)
 
 @Entity(tableName = "subscriptions")
 data class Subscription(@PrimaryKey val url: String, val name: String)
@@ -74,7 +84,11 @@ internal object Catalog {
 
     init {
         NewPipe.init(object : Downloader() {
-            private val client = OkHttpClient.Builder().callTimeout(18, TimeUnit.SECONDS).build()
+            private val client = OkHttpClient.Builder()
+                .callTimeout(18, TimeUnit.SECONDS)
+                .connectionPool(okhttp3.ConnectionPool(8, 5, TimeUnit.MINUTES))
+                .retryOnConnectionFailure(true)
+                .build()
 
             override fun execute(request: Request): Response {
                 val method = request.httpMethod()
@@ -91,7 +105,7 @@ internal object Catalog {
                     )
                 }
             }
-        })
+        }, org.schabi.newpipe.extractor.localization.Localization.fromLocale(Locale.getDefault()))
     }
 
     fun streamExtractor(url: String) = service.getStreamExtractor(url).apply { fetchPage() }
@@ -103,35 +117,56 @@ internal object Catalog {
     }
 
     fun search(query: String, shorts: Boolean = false): List<Video> {
+        val first = searchPage(query)
+        val items = first.videos
+        if (!shorts) return items
+        val found = items.filter(Video::shorts)
+        return if (found.isNotEmpty() || first.next == null) found else first.next.invoke().videos.filter(Video::shorts)
+    }
+
+    /** Search returning a page with a continuation, so the UI can scroll endlessly like YouTube. */
+    fun searchPage(query: String): ResultPage {
         val extractor = service.getSearchExtractor(query)
         extractor.fetchPage()
         val page = extractor.initialPage
-        val items = page.items.filterIsInstance<StreamInfoItem>().map { it.video() }
-        if (!shorts) return items
-        val first = items.filter(Video::shorts)
-        return if (first.isNotEmpty() || page.nextPage == null) first else {
-            extractor.getPage(page.nextPage).items.filterIsInstance<StreamInfoItem>()
-                .map { it.video() }.filter(Video::shorts)
-        }
+        return ResultPage(page.items.filterIsInstance<StreamInfoItem>().map { it.video() },
+            page.nextPage?.let { next -> { morePages(extractor, next) } })
     }
+
+    private fun morePages(extractor: SearchExtractor, page: Page): ResultPage {
+        val result = extractor.getPage(page)
+        return ResultPage(result.items.filterIsInstance<StreamInfoItem>().map { it.video() },
+            result.nextPage?.let { next -> { morePages(extractor, next) } })
+    }
+
+    fun suggestions(query: String): List<String> =
+        service.suggestionExtractor.suggestionList(query).orEmpty().take(8)
 
     fun uploads(url: String): List<Video> {
         val channel = service.getChannelExtractor(url)
         channel.fetchPage()
+        val avatar = runCatching { channel.avatars.bestImage(88) }.getOrDefault("")
         val videos = channel.tabs.firstOrNull { "videos" in it.contentFilters } ?: return emptyList()
         val extractor = service.getChannelTabExtractor(videos)
         extractor.fetchPage()
         return extractor.initialPage.items.filterIsInstance<StreamInfoItem>().map { it.video() }
+            .map { if (it.avatar.isBlank()) it.copy(avatar = avatar) else it }
     }
 
-    private fun StreamInfoItem.video() = Video(
+    internal fun StreamInfoItem.video() = Video(
         url = url,
         title = name,
         channel = uploaderName.orEmpty(),
         channelUrl = uploaderUrl.orEmpty(),
-        image = thumbnails.firstOrNull { it.width >= 320 }?.url ?: thumbnails.lastOrNull()?.url.orEmpty(),
+        image = thumbnails.bestImage(320),
         duration = duration,
         description = shortDescription.orEmpty(),
-        shorts = isShortFormContent
+        shorts = isShortFormContent,
+        views = viewCount,
+        uploaded = textualUploadDate.orEmpty(),
+        avatar = runCatching { uploaderAvatars.bestImage(68) }.getOrDefault("")
     )
 }
+
+internal fun List<Image>.bestImage(minWidth: Int): String =
+    (firstOrNull { it.width >= minWidth } ?: lastOrNull())?.url.orEmpty()

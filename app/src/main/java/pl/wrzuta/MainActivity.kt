@@ -18,9 +18,44 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.ThumbUp
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -28,7 +63,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -51,14 +85,8 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
-import coil.compose.AsyncImage
 import com.google.common.util.concurrent.ListenableFuture
 import java.net.URI
-
-private enum class Tab(val label: Int) {
-    HOME(R.string.home), SEARCH(R.string.search), SHORTS(R.string.shorts),
-    SUBSCRIPTIONS(R.string.subscriptions), LIBRARY(R.string.library)
-}
 
 class MainActivity : ComponentActivity() {
     private val model by viewModels<WrzutaModel>()
@@ -175,13 +203,7 @@ class MainActivity : ComponentActivity() {
             2 -> true
             else -> androidx.compose.foundation.isSystemInDarkTheme()
         }
-        val scheme = if (dark) darkColorScheme(
-            primary = Color(0xFF8AF3CF), surface = Color(0xFF131A1B), background = Color(0xFF0E1415),
-            surfaceVariant = Color(0xFF243434)
-        ) else lightColorScheme(
-            primary = Color(0xFF006C55), surface = Color(0xFFF6FAF7), background = Color(0xFFF6FAF7),
-            surfaceVariant = Color(0xFFDCECE5)
-        )
+        val scheme = if (dark) wrzutaDarkScheme() else wrzutaLightScheme()
         SideEffect {
             val systemBars = WindowCompat.getInsetsController(window, window.decorView)
             systemBars.isAppearanceLightStatusBars = !dark
@@ -198,8 +220,12 @@ class MainActivity : ComponentActivity() {
             var libraryHistory by rememberSaveableValue(false)
             var channelUrl by rememberSaveableValue("")
             var channelName by rememberSaveableValue("")
+            var channelAvatar by rememberSaveableValue("")
+            var seeAll by rememberSaveableValue("")
             var shortLoaded by remember { mutableStateOf(false) }
             val selected by model.selection.collectAsStateWithLifecycle()
+            val details by model.details.collectAsStateWithLifecycle()
+            val autoplay by model.autoplay.collectAsStateWithLifecycle()
             var retry by remember(selected?.url) { mutableIntStateOf(0) }
             var seekOnRetry by remember { mutableLongStateOf(0) }
             var resolving by remember { mutableStateOf(false) }
@@ -213,11 +239,19 @@ class MainActivity : ComponentActivity() {
                 seekOnRetry = 0
                 val attempt = retry
                 if (session.currentMediaItem?.mediaId == video.url && session.playerError == null &&
-                    session.playbackState != Player.STATE_ENDED) return@LaunchedEffect
+                    session.playbackState != Player.STATE_ENDED) {
+                    if (details == null && !video.direct) {
+                        model.details.value = runCatching {
+                            withContext(Dispatchers.IO) { youtubeStreams(video.url).details }
+                        }.getOrNull()
+                    }
+                    return@LaunchedEffect
+                }
                 resolving = true
                 try {
                     val source = if (video.direct) directSource(video)
                     else withContext(Dispatchers.IO) { youtubeStreams(video.url, attempt) }
+                    model.details.value = source.details
                     play(video, source, session, position)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -226,6 +260,16 @@ class MainActivity : ComponentActivity() {
                     fullscreen = false
                 } finally {
                     resolving = false
+                }
+            }
+            // Warm up the next video so autoplay and "Up next" taps start immediately.
+            LaunchedEffect(details) { model.prefetch(details?.related?.firstOrNull()) }
+            // YouTube-like autoplay of the first "Up next" item.
+            LaunchedEffect(playback.ended, playback.mediaId) {
+                val video = selected ?: return@LaunchedEffect
+                val next = details?.related?.firstOrNull()
+                if (playback.ended && autoplay && playback.mediaId == video.url && next != null) {
+                    openVideo(next)
                 }
             }
             val retryPlayback = {
@@ -242,6 +286,15 @@ class MainActivity : ComponentActivity() {
             val history by model.history.collectAsStateWithLifecycle(emptyList())
             val subscriptions by model.subscriptions.collectAsStateWithLifecycle(emptyList())
             val snackbar = remember { SnackbarHostState() }
+            val openChannel = { url: String, name: String, avatar: String ->
+                if (url.isNotBlank()) {
+                    channelUrl = url
+                    channelName = name
+                    channelAvatar = avatar
+                    model.selection.value = null
+                    model.openChannel(url)
+                }
+            }
 
             LaunchedEffect(notice) {
                 if (notice != 0) {
@@ -252,16 +305,18 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(current) {
                 if (current == Tab.SHORTS && !shortLoaded) {
                     shortLoaded = true
-                    model.refreshShorts()
+                    if (model.shorts.value.videos.isEmpty()) model.refreshShorts()
                 }
             }
             DisposableEffect(fullscreen || pip) {
                 immersive(fullscreen || pip)
                 onDispose { immersive(false) }
             }
-            BackHandler(!pip && !fullscreen && (selected != null || channelUrl.isNotEmpty() || current != Tab.HOME)) {
+            BackHandler(!pip && !fullscreen && (selected != null || seeAll.isNotEmpty() ||
+                channelUrl.isNotEmpty() || current != Tab.HOME)) {
                 when {
                     selected != null -> model.selection.value = null
+                    seeAll.isNotEmpty() -> seeAll = ""
                     channelUrl.isNotEmpty() -> channelUrl = ""
                     else -> tab = Tab.HOME.name
                 }
@@ -282,69 +337,35 @@ class MainActivity : ComponentActivity() {
 
             Scaffold(
                 containerColor = MaterialTheme.colorScheme.background,
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 snackbarHost = { SnackbarHost(snackbar) },
-                topBar = {
-                    TopAppBar(
-                        title = { Text("Wrzuta", fontWeight = FontWeight.ExtraBold) },
-                        actions = {
-                            TextButton({ linkDialog = true }) { Text(stringResource(R.string.open_link)) }
-                            TextButton({ settings = true }) { Text(stringResource(R.string.settings)) }
-                        }
-                    )
-                },
                 bottomBar = {
-                    Column {
+                    Column(Modifier.background(MaterialTheme.colorScheme.background)) {
                         if (player != null && playback.title.isNotBlank() && playback.mediaId != selected?.url) {
-                            Row(
-                                Modifier.fillMaxWidth().background(scheme.surfaceVariant)
-                                    .clickable { fullscreen = true }.padding(horizontal = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(playback.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                TextButton({
-                                    if (playback.playing) player.pause()
-                                    else {
-                                        if (playback.error) player.prepare()
-                                        player.play()
-                                    }
-                                }) { Text(stringResource(if (playback.playing) R.string.pause else R.string.play)) }
-                                TextButton({ player.stop(); player.clearMediaItems() }) { Text(stringResource(R.string.close)) }
-                            }
+                            MiniPlayer(player, playback, onOpen = { fullscreen = true })
                         }
-                        NavigationBar {
-                            Tab.entries.forEach { item ->
-                                NavigationBarItem(
-                                    selected = item == current,
-                                    onClick = {
-                                        tab = item.name
-                                        channelUrl = ""
-                                        model.selection.value = null
-                                    },
-                                    icon = {
-                                        Text(when (item) {
-                                            Tab.HOME -> "⌂"
-                                            Tab.SEARCH -> "⌕"
-                                            Tab.SHORTS -> "▹"
-                                            Tab.SUBSCRIPTIONS -> "◎"
-                                            Tab.LIBRARY -> "▣"
-                                        }, style = MaterialTheme.typography.titleLarge)
-                                    },
-                                    label = { Text(stringResource(item.label), maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                                )
-                            }
+                        BottomNavigation(current) { item ->
+                            tab = item.name
+                            channelUrl = ""
+                            seeAll = ""
+                            model.selection.value = null
                         }
                     }
                 }
             ) { insets ->
-                Column(Modifier.padding(insets).fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.padding(bottom = insets.calculateBottomPadding()).fillMaxSize()) {
                     val video = selected
+                    val open = { item: Video -> openVideo(item) }
                     when {
                         video != null -> VideoDetails(
-                            video, favourites.any { it.url == video.url },
+                            video, details, favourites.any { it.url == video.url },
                             subscriptions.any { it.url == video.channelUrl },
                             player = player?.takeIf { playback.mediaId == video.url },
+                            playback = playback,
                             loading = resolving || player == null || (playback.mediaId == video.url && playback.buffering),
                             failed = streamFailed || (playback.mediaId == video.url && playback.error),
+                            autoplay = autoplay,
+                            onAutoplay = model::setAutoplay,
                             onBack = { model.selection.value = null },
                             onRetry = retryPlayback,
                             onFullscreen = { fullscreen = true },
@@ -356,147 +377,223 @@ class MainActivity : ComponentActivity() {
                                 ))
                             },
                             onFavourite = { model.favourite(video) },
-                            onSubscribe = { model.subscribe(video, subscriptions.any { it.url == video.channelUrl }) }
+                            onSubscribe = { model.subscribe(video, subscriptions.any { it.url == video.channelUrl }) },
+                            onChannel = { openChannel(video.channelUrl, video.channel, details?.avatar ?: video.avatar) },
+                            onOpen = open
                         )
+                        seeAll.isNotEmpty() -> {
+                            val feed by (if (seeAll == "shorts") model.shorts else model.home).collectAsStateWithLifecycle()
+                            SeeAllScreen(
+                                stringResource(if (seeAll == "shorts") R.string.shorts else R.string.popular),
+                                feed.videos.filterNot { it.direct }, portrait = seeAll == "shorts",
+                                onBack = { seeAll = "" }, onOpen = open
+                            )
+                        }
                         channelUrl.isNotEmpty() -> {
                             val feed by model.uploads.collectAsStateWithLifecycle()
-                            TextButton({ channelUrl = "" }) { Text(stringResource(R.string.back)) }
-                            Text(channelName, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.headlineSmall)
-                            FeedList(feed, R.string.no_results, { model.openChannel(channelUrl) }) { model.selection.value = it }
+                            val followed = subscriptions.any { it.url == channelUrl }
+                            ChannelScreen(
+                                channelName, channelAvatar, feed, followed,
+                                onBack = { channelUrl = "" },
+                                onFollow = {
+                                    if (followed) model.removeSubscription(channelUrl)
+                                    else model.subscribe(Video(url = channelUrl, title = channelName,
+                                        channel = channelName, channelUrl = channelUrl), false)
+                                },
+                                onRetry = { model.openChannel(channelUrl) },
+                                onOpen = open
+                            )
                         }
                         else -> when (current) {
                             Tab.HOME -> {
                                 val feed by model.home.collectAsStateWithLifecycle()
-                                SectionTitle(R.string.home_title)
-                                FeedList(feed, R.string.no_results, { model.refreshHome() }) { model.selection.value = it }
-                            }
-                            Tab.SEARCH -> {
-                                val feed by model.search.collectAsStateWithLifecycle()
-                                val submittedQuery by model.query.collectAsStateWithLifecycle()
-                                val recent by model.recentSearches.collectAsStateWithLifecycle()
-                                var searchText by rememberSaveableValue(submittedQuery)
-                                var filter by rememberSaveableValue(0)
-                                val keyboard = LocalSoftwareKeyboardController.current
-                                val submit = { keyboard?.hide(); model.searchFor(searchText); Unit }
-                                OutlinedTextField(
-                                    searchText, { searchText = it },
-                                    Modifier.fillMaxWidth().padding(horizontal = 16.dp), singleLine = true,
-                                    label = { Text(stringResource(R.string.search_hint)) },
-                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                    keyboardActions = KeyboardActions(onSearch = { submit() }),
-                                    trailingIcon = { TextButton(submit) { Text(stringResource(R.string.search)) } }
+                                val shorts by model.shorts.collectAsStateWithLifecycle()
+                                val promoHidden by model.promoHidden.collectAsStateWithLifecycle()
+                                HomeScreen(
+                                    feed, shorts, history, favourites, promoHidden,
+                                    onRefresh = { model.refreshHome() },
+                                    onOpen = open,
+                                    onPlay = { item -> openVideo(item) },
+                                    onFavourite = { model.favourite(it) },
+                                    onSeeAll = { seeAll = it },
+                                    onChannel = openChannel,
+                                    onPromo = { linkDialog = true },
+                                    onHidePromo = model::hidePromo,
+                                    onMenu = { settings = true }
                                 )
-                                if (recent.isNotEmpty() && (searchText.isBlank() || submittedQuery.isBlank())) {
-                                    Row(
-                                        Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        recent.forEach { term ->
-                                            SuggestionChip(
-                                                onClick = { searchText = term; keyboard?.hide(); model.searchFor(term) },
-                                                label = { Text(term, maxLines = 1) }
-                                            )
-                                        }
-                                    }
-                                }
-                                if (feed.videos.isNotEmpty()) {
-                                    Row(
-                                        Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        listOf(R.string.all_results, R.string.videos_only, R.string.shorts).forEachIndexed { index, label ->
-                                            FilterChip(
-                                                selected = filter == index,
-                                                onClick = { filter = index },
-                                                label = { Text(stringResource(label)) }
-                                            )
-                                        }
-                                    }
-                                }
-                                val shown = when (filter) {
-                                    1 -> feed.copy(videos = feed.videos.filterNot(Video::shorts))
-                                    2 -> feed.copy(videos = feed.videos.filter(Video::shorts))
-                                    else -> feed
-                                }
-                                FeedList(
-                                    shown,
-                                    if (submittedQuery.isBlank()) R.string.search_empty else R.string.no_results,
-                                    { model.searchFor(searchText) }
-                                ) { model.selection.value = it }
                             }
+                            Tab.SEARCH -> SearchScreen(
+                                onOpen = open,
+                                onChannel = { item -> openChannel(item.channelUrl, item.channel, item.avatar) }
+                            )
                             Tab.SHORTS -> {
                                 val feed by model.shorts.collectAsStateWithLifecycle()
-                                SectionTitle(R.string.shorts)
-                                FeedList(feed, R.string.no_results, { model.refreshShorts() }, portrait = true) {
-                                    model.selection.value = it
+                                Column(Modifier.fillMaxSize().statusBarsPadding()) {
+                                    ScreenTitle(stringResource(R.string.shorts))
+                                    ShortsGrid(feed, { model.refreshShorts() }, open)
                                 }
                             }
-                            Tab.SUBSCRIPTIONS -> {
-                                SectionTitle(R.string.subscriptions)
-                                if (subscriptions.isEmpty()) {
-                                    Text(stringResource(R.string.subscriptions_empty), Modifier.padding(16.dp))
-                                }
-                                LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp)) {
-                                    items(subscriptions, key = Subscription::url) { channel ->
-                                        ListItem(
-                                            headlineContent = { Text(channel.name) },
-                                            modifier = Modifier.clickable {
-                                                channelUrl = channel.url
-                                                channelName = channel.name
-                                                model.openChannel(channel.url)
-                                            },
-                                            trailingContent = {
-                                                TextButton({ model.removeSubscription(channel.url) }) {
-                                                    Text(stringResource(R.string.unsubscribe))
-                                                }
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-                            Tab.LIBRARY -> {
-                                var confirmClear by remember { mutableStateOf(false) }
-                                SectionTitle(R.string.library)
-                                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    FilterChip(!libraryHistory, { libraryHistory = false }, { Text(stringResource(R.string.favourites)) })
-                                    FilterChip(libraryHistory, { libraryHistory = true }, { Text(stringResource(R.string.history)) })
-                                    if (libraryHistory && history.isNotEmpty()) {
-                                        TextButton({ confirmClear = true }) { Text(stringResource(R.string.clear_history)) }
-                                    }
-                                }
-                                FeedList(Feed(if (libraryHistory) history else favourites), R.string.library_empty, {}) {
-                                    model.selection.value = it
-                                }
-                                if (confirmClear) AlertDialog(
-                                    onDismissRequest = { confirmClear = false },
-                                    title = { Text(stringResource(R.string.clear_history)) },
-                                    text = { Text(stringResource(R.string.clear_confirm)) },
-                                    confirmButton = {
-                                        TextButton({ model.clearHistory(); confirmClear = false }) {
-                                            Text(stringResource(R.string.clear_history))
-                                        }
-                                    },
-                                    dismissButton = { TextButton({ confirmClear = false }) { Text(stringResource(R.string.cancel)) } }
-                                )
-                            }
+                            Tab.SUBSCRIPTIONS -> FollowingScreen(
+                                subscriptions,
+                                onOpen = { openChannel(it.url, it.name, "") },
+                                onRemove = { model.removeSubscription(it.url) }
+                            )
+                            Tab.LIBRARY -> LibraryScreen(
+                                favourites, history, libraryHistory,
+                                onShowHistory = { libraryHistory = it },
+                                onClear = { model.clearHistory() },
+                                onOpen = open
+                            )
                         }
                     }
                 }
             }
 
-            if (settings) ThemeDialog(theme, model::setTheme) { settings = false }
+            if (settings) SettingsDialog(
+                theme, model::setTheme, autoplay, model::setAutoplay,
+                onLink = { settings = false; linkDialog = true }
+            ) { settings = false }
             if (linkDialog) DirectLinkDialog({ linkDialog = false }) { url, caption ->
                 val id = youtubeVideoId(url)
                 val title = if (id == null) URI(url).path.substringAfterLast('/').ifBlank { getString(R.string.direct_stream) }
                 else getString(R.string.youtube_video)
                 player?.pause()
-                model.selection.value = Video(url, title, direct = id == null, captionUrl = caption,
-                    shorts = id != null && URI(url).path.startsWith("/shorts/"))
+                openVideo(Video(url, title, direct = id == null, captionUrl = caption,
+                    shorts = id != null && URI(url).path.startsWith("/shorts/")))
                 linkDialog = false
             }
         }
     }
+
+    private fun openVideo(video: Video) {
+        if (model.selection.value?.url != video.url) model.details.value = null
+        model.selection.value = video
+    }
+
+    @OptIn(ExperimentalMaterial3Api::class)
+    @Composable
+    private fun SearchScreen(onOpen: (Video) -> Unit, onChannel: (Video) -> Unit) {
+        val feed by model.search.collectAsStateWithLifecycle()
+        val submittedQuery by model.query.collectAsStateWithLifecycle()
+        val recent by model.recentSearches.collectAsStateWithLifecycle()
+        val suggestions by model.suggestions.collectAsStateWithLifecycle()
+        var searchText by rememberSaveableValue(submittedQuery)
+        var filter by rememberSaveableValue(0)
+        var focused by remember { mutableStateOf(false) }
+        val keyboard = LocalSoftwareKeyboardController.current
+        val focus = LocalFocusManager.current
+        val requester = remember { FocusRequester() }
+        val submit = { term: String ->
+            searchText = term
+            filter = 0
+            keyboard?.hide()
+            focus.clearFocus()
+            model.searchFor(term)
+        }
+        LaunchedEffect(Unit) { if (submittedQuery.isBlank()) runCatching { requester.requestFocus() } }
+
+        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+            TextField(
+                searchText,
+                {
+                    searchText = it
+                    model.suggest(it)
+                },
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
+                    .focusRequester(requester).onFocusChanged { focused = it.isFocused },
+                singleLine = true,
+                shape = CircleShape,
+                placeholder = { Text(stringResource(R.string.search_hint)) },
+                leadingIcon = { Icon(Icons.Filled.Search, null) },
+                trailingIcon = {
+                    if (searchText.isNotEmpty()) IconButton({
+                        searchText = ""
+                        model.suggest("")
+                        runCatching { requester.requestFocus() }
+                    }) { Icon(Icons.Filled.Close, stringResource(R.string.clear)) }
+                },
+                colors = TextFieldDefaults.colors(
+                    focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    cursorColor = Green
+                ),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { if (searchText.isNotBlank()) submit(searchText.trim()) })
+            )
+            val typing = focused && (searchText.trim() != submittedQuery || submittedQuery.isBlank())
+            if (typing || submittedQuery.isBlank()) {
+                val term = searchText.trim()
+                val matchingRecent = recent.filter { term.isEmpty() || it.startsWith(term, ignoreCase = true) }.take(6)
+                val remote = suggestions.filterNot { s -> matchingRecent.any { it.equals(s, ignoreCase = true) } }
+                LazyColumn(Modifier.fillMaxSize()) {
+                    if (term.isEmpty() && recent.isEmpty()) item { EmptyText(stringResource(R.string.search_empty)) }
+                    if (term.isEmpty() && recent.isNotEmpty()) item {
+                        Text(stringResource(R.string.recent_searches), Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    }
+                    items(matchingRecent, key = { "r:$it" }) { item ->
+                        SuggestionRow(item, recent = true, onClick = { submit(item) },
+                            onRemove = { model.removeRecentSearch(item) }, onFill = { searchText = "$item "; model.suggest(item) })
+                    }
+                    items(remote, key = { "s:$it" }) { item ->
+                        SuggestionRow(item, recent = false, onClick = { submit(item) }, onRemove = null,
+                            onFill = { searchText = "$item "; model.suggest(item) })
+                    }
+                }
+                return@Column
+            }
+            if (feed.videos.isNotEmpty()) {
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(R.string.all_results, R.string.videos_only, R.string.shorts).forEachIndexed { index, label ->
+                        GreenChip(stringResource(label), filter == index) { filter = index }
+                    }
+                }
+            }
+            val shown = when (filter) {
+                1 -> feed.videos.filterNot(Video::shorts)
+                2 -> feed.videos.filter(Video::shorts)
+                else -> feed.videos
+            }
+            val listState = rememberLazyListState()
+            LaunchedEffect(submittedQuery) { listState.scrollToItem(0) }
+            // Endless scrolling: fetch the next page as the user approaches the end of the list.
+            val nearEnd by remember {
+                derivedStateOf {
+                    val info = listState.layoutInfo
+                    val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+                    info.totalItemsCount > 0 && last >= info.totalItemsCount - 4
+                }
+            }
+            LaunchedEffect(nearEnd, feed.hasMore, feed.videos.size) {
+                if (nearEnd && feed.hasMore) model.loadMoreSearch()
+            }
+            PullToRefreshBox(feed.loading && feed.videos.isNotEmpty(), { model.searchFor(submittedQuery) }) {
+                LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 16.dp)) {
+                    if (feed.loading && feed.videos.isEmpty()) item { SkeletonRows() }
+                    if (feed.failed) item { ErrorRow { model.searchFor(submittedQuery) } }
+                    if (!feed.loading && !feed.failed && shown.isEmpty()) item { EmptyText(stringResource(R.string.no_results)) }
+                    items(shown, key = Video::url) { item -> VideoRow(item, { onOpen(item) }, { onChannel(item) }) }
+                    if (feed.loadingMore || (feed.hasMore && shown.isNotEmpty())) item {
+                        Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(Modifier.size(28.dp), color = Green, strokeWidth = 3.dp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private enum class Tab(val label: Int, val icon: ImageVector) {
+    HOME(R.string.home, Icons.Filled.Home),
+    SHORTS(R.string.shorts, Icons.Filled.PlayArrow),
+    SUBSCRIPTIONS(R.string.subscriptions, Icons.Filled.Person),
+    LIBRARY(R.string.library, Icons.Filled.Favorite),
+    SEARCH(R.string.search, Icons.Filled.Search)
 }
 
 @Composable
@@ -504,32 +601,139 @@ private fun <T> rememberSaveableValue(value: T): MutableState<T> =
     androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(value) }
 
 @Composable
-private fun SectionTitle(label: Int) {
-    Text(stringResource(label), Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.headlineMedium,
-        fontWeight = FontWeight.Bold)
+private fun BottomNavigation(current: Tab, onSelect: (Tab) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).navigationBarsPadding()
+            .padding(top = 8.dp, bottom = 6.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly
+    ) {
+        Tab.entries.forEach { item ->
+            val active = item == current
+            val color = if (active) MaterialTheme.colorScheme.onBackground else Muted
+            Column(
+                Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable { onSelect(item) }.padding(vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Icon(item.icon, null, Modifier.size(24.dp), tint = color)
+                Spacer(Modifier.height(4.dp))
+                Text(stringResource(item.label), color = color, style = MaterialTheme.typography.labelSmall,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
 }
 
 @Composable
-private fun FeedList(feed: Feed, empty: Int, onRetry: () -> Unit, portrait: Boolean = false, onOpen: (Video) -> Unit) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+private fun MiniPlayer(player: Player, playback: Playback, onOpen: () -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh, onClick = onOpen
     ) {
-        if (feed.loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-        if (feed.failed) item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.catalog_error), Modifier.weight(1f))
-                TextButton(onRetry) { Text(stringResource(R.string.retry)) }
+        Row(Modifier.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Artwork(player.currentMediaItem?.mediaMetadata?.artworkUri,
+                Modifier.width(72.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)))
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Text(playback.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                val artist = player.currentMediaItem?.mediaMetadata?.artist?.toString().orEmpty()
+                if (artist.isNotBlank()) Text(artist, color = Muted, maxLines = 1, style = MaterialTheme.typography.bodySmall)
+            }
+            IconButton({
+                if (playback.playing) player.pause()
+                else {
+                    if (playback.error || playback.ended) player.prepare()
+                    if (playback.ended) player.seekTo(0)
+                    player.play()
+                }
+            }) {
+                if (playback.playing) PauseGlyph() else Icon(Icons.Filled.PlayArrow, stringResource(R.string.play))
+            }
+            IconButton({ player.stop(); player.clearMediaItems() }) {
+                Icon(Icons.Filled.Close, stringResource(R.string.close))
             }
         }
-        if (feed.videos.isEmpty() && !feed.loading && !feed.failed) item { Text(stringResource(empty)) }
-        items(feed.videos, key = Video::url) { video ->
-            ElevatedCard(onClick = { onOpen(video) }, modifier = Modifier.fillMaxWidth()) {
-                VideoArtwork(video, if (portrait) 1.25f else 16f / 9f, playBadge = true)
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(video.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    if (video.channel.isNotBlank()) Text(video.channel, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+/** Two bars; the core icon set has no pause glyph. */
+@Composable
+private fun PauseGlyph() {
+    val color = MaterialTheme.colorScheme.onSurface
+    Row(Modifier.semanticsLabel(stringResource(R.string.pause)), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        repeat(2) { Box(Modifier.size(width = 5.dp, height = 16.dp).clip(RoundedCornerShape(1.dp)).background(color)) }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HomeScreen(
+    feed: Feed,
+    shorts: Feed,
+    history: List<Video>,
+    favourites: List<Video>,
+    promoHidden: Boolean,
+    onRefresh: () -> Unit,
+    onOpen: (Video) -> Unit,
+    onPlay: (Video) -> Unit,
+    onFavourite: (Video) -> Unit,
+    onSeeAll: (String) -> Unit,
+    onChannel: (String, String, String) -> Unit,
+    onPromo: () -> Unit,
+    onHidePromo: () -> Unit,
+    onMenu: () -> Unit
+) {
+    val online = feed.videos.filterNot { it.direct }
+    val hero = online.firstOrNull() ?: feed.videos.firstOrNull() ?: Catalog.sample
+    val popular = feed.videos.filter { it.url != hero.url }.take(12)
+    val recommended = feed.videos.filter { it.url != hero.url }.drop(12)
+    val channels = online.filter { it.channelUrl.isNotBlank() }.groupBy(Video::channelUrl).values
+        .sortedByDescending { it.size }.take(12)
+    PullToRefreshBox(feed.loading && online.isNotEmpty(), onRefresh) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 20.dp)) {
+            item(key = "hero") {
+                Hero(hero, favourites.any { it.url == hero.url }, loading = feed.loading && online.isEmpty(),
+                    onPlay = { onPlay(hero) }, onInfo = { onOpen(hero) }, onFavourite = { onFavourite(hero) }, onMenu = onMenu)
+            }
+            if (!promoHidden) item(key = "promo") { PromoCard(onPromo, onHidePromo) }
+            if (feed.failed) item(key = "error") { ErrorRow(onRefresh) }
+            item(key = "popular") {
+                SectionHeader(stringResource(R.string.popular), { onSeeAll("popular") }.takeIf { popular.size > 3 })
+                LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    if (popular.isEmpty() && feed.loading) items(4) {
+                        Skeleton(Modifier.size(168.dp, 212.dp).clip(RoundedCornerShape(20.dp)))
+                    }
+                    items(popular, key = Video::url) { PosterCard(it, { onOpen(it) }) }
+                }
+            }
+            if (history.isNotEmpty()) item(key = "continue") {
+                SectionHeader(stringResource(R.string.continue_watching))
+                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(history.take(12), key = Video::url) { RoundCard(it, it.channel, { onOpen(it) }) }
+                }
+            }
+            if (channels.size >= 2) item(key = "channels") {
+                SectionHeader(stringResource(R.string.channels))
+                LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    items(channels, key = { it.first().channelUrl }) { videos ->
+                        val first = videos.first()
+                        ChannelBubble(first.channel, videos.firstNotNullOfOrNull { it.avatar.ifBlank { null } }.orEmpty(),
+                            stringResource(R.string.videos_count, videos.size)) {
+                            onChannel(first.channelUrl, first.channel, first.avatar)
+                        }
+                    }
+                }
+            }
+            if (shorts.videos.isNotEmpty()) item(key = "shorts") {
+                SectionHeader(stringResource(R.string.shorts), { onSeeAll("shorts") })
+                LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(shorts.videos.take(12), key = Video::url) { ShortCard(it, { onOpen(it) }, Modifier.width(132.dp)) }
+                }
+            }
+            if (recommended.isNotEmpty()) {
+                item(key = "recommended") { SectionHeader(stringResource(R.string.recommended)) }
+                items(recommended, key = { "rec:" + it.url }) { video ->
+                    VideoRow(video, { onOpen(video) }, { onChannel(video.channelUrl, video.channel, video.avatar) })
                 }
             }
         }
@@ -537,108 +741,404 @@ private fun FeedList(feed: Feed, empty: Int, onRetry: () -> Unit, portrait: Bool
 }
 
 @Composable
-private fun VideoArtwork(video: Video, ratio: Float, playBadge: Boolean = false) {
-    Box(Modifier.fillMaxWidth().aspectRatio(ratio).background(MaterialTheme.colorScheme.surfaceVariant)) {
-        if (video.url == Catalog.sample.url || video.image.isNotBlank()) AsyncImage(
-            model = if (video.url == Catalog.sample.url) R.drawable.bunny_frame else video.image, contentDescription = null,
-            modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop
-        )
-        if (playBadge) Surface(
-            Modifier.align(Alignment.Center), shape = androidx.compose.foundation.shape.CircleShape,
-            color = Color.Black.copy(alpha = .62f), contentColor = Color.White
-        ) {
-            Text("▶", Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
+private fun greeting(): String {
+    val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+    return stringResource(when (hour) {
+        in 5..11 -> R.string.good_morning
+        in 12..17 -> R.string.good_afternoon
+        else -> R.string.good_evening
+    })
+}
+
+@Composable
+private fun Hero(
+    video: Video,
+    favourite: Boolean,
+    loading: Boolean,
+    onPlay: () -> Unit,
+    onInfo: () -> Unit,
+    onFavourite: () -> Unit,
+    onMenu: () -> Unit
+) {
+    val background = MaterialTheme.colorScheme.background
+    Box(Modifier.fillMaxWidth().height(500.dp)) {
+        if (loading) Skeleton(Modifier.fillMaxSize())
+        else Artwork(video.artwork(large = true), Modifier.fillMaxSize())
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+            0f to Color.Black.copy(alpha = .55f), .25f to Color.Transparent, .55f to Color.Transparent,
+            .82f to background.copy(alpha = .92f), 1f to background
+        )))
+        Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 8.dp, top = 12.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(42.dp).clip(CircleShape).background(Green), contentAlignment = Alignment.Center) {
+                Text("W", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp)
+            }
+            Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                Text(greeting(), color = Color.White.copy(alpha = .85f), style = MaterialTheme.typography.bodySmall)
+                Text(stringResource(R.string.welcome), color = Color.White, style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold)
+            }
+            DotsButton(onMenu, stringResource(R.string.settings))
         }
-        val duration = durationLabel(video.duration)
-        if (duration.isNotBlank()) Text(
-            duration, Modifier.align(Alignment.BottomEnd).padding(8.dp)
-                .background(Color.Black.copy(alpha = .8f)).padding(horizontal = 6.dp, vertical = 2.dp),
-            color = Color.White, style = MaterialTheme.typography.labelMedium
-        )
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            val meta = listOfNotNull(video.channel.ifBlank { null }, durationLabel(video.duration).ifBlank { null })
+                .joinToString(" • ")
+            if (meta.isNotBlank()) Text(meta, color = MaterialTheme.colorScheme.onBackground.copy(alpha = .85f),
+                style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(video.title, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Row(Modifier.padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                TextButton(onFavourite, colors = ButtonDefaults.textButtonColors(contentColor = Muted)) {
+                    Icon(if (favourite) Icons.Filled.Check else Icons.Filled.Add, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(stringResource(if (favourite) R.string.saved else R.string.add))
+                }
+                GreenPill(stringResource(R.string.play), Icons.Filled.PlayArrow, onPlay)
+                TextButton(onInfo, colors = ButtonDefaults.textButtonColors(contentColor = Muted)) {
+                    Icon(Icons.Filled.Info, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(stringResource(R.string.info))
+                }
+            }
+        }
     }
+}
+
+@Composable
+private fun PromoCard(onOpen: () -> Unit, onHide: () -> Unit) {
+    Surface(
+        onClick = onOpen, modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+        shape = RoundedCornerShape(22.dp), color = Green, contentColor = Color.White
+    ) {
+        Row(Modifier.padding(start = 20.dp, top = 18.dp, bottom = 18.dp, end = 4.dp), verticalAlignment = Alignment.Top) {
+            Box(Modifier.size(60.dp).clip(CircleShape).background(Color.White), contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.Favorite, null, tint = Green, modifier = Modifier.size(28.dp))
+            }
+            Column(Modifier.weight(1f).padding(start = 16.dp, top = 4.dp)) {
+                Text(stringResource(R.string.promo_title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.promo_text), color = Color.White.copy(alpha = .8f),
+                    style = MaterialTheme.typography.bodySmall)
+            }
+            IconButton(onHide, Modifier.size(32.dp)) {
+                Icon(Icons.Filled.Close, stringResource(R.string.close), Modifier.size(18.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun SuggestionRow(text: String, recent: Boolean, onClick: () -> Unit, onRemove: (() -> Unit)?, onFill: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 20.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Icon(if (recent) Icons.Filled.Refresh else Icons.Filled.Search, null, tint = Muted, modifier = Modifier.size(20.dp))
+        Text(text, Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 12.dp), maxLines = 1,
+            overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
+        if (onRemove != null) IconButton(onRemove) {
+            Icon(Icons.Filled.Close, stringResource(R.string.remove), tint = Muted, modifier = Modifier.size(18.dp))
+        }
+        IconButton(onFill) {
+            Icon(Icons.Filled.Edit, stringResource(R.string.edit_query), tint = Muted, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ShortsGrid(feed: Feed, onRetry: () -> Unit, onOpen: (Video) -> Unit) {
+    PullToRefreshBox(feed.loading && feed.videos.isNotEmpty(), onRetry) {
+        LazyVerticalGrid(
+            GridCells.Adaptive(150.dp), Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (feed.failed) item(span = { GridItemSpan(maxLineSpan) }) { ErrorRow(onRetry) }
+            if (feed.loading && feed.videos.isEmpty()) items(6) {
+                Skeleton(Modifier.aspectRatio(9f / 16f).clip(RoundedCornerShape(18.dp)))
+            }
+            if (!feed.loading && !feed.failed && feed.videos.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                EmptyText(stringResource(R.string.no_results))
+            }
+            items(feed.videos, key = Video::url) { ShortCard(it, { onOpen(it) }) }
+        }
+    }
+}
+
+@Composable
+private fun BackTitle(title: String, onBack: () -> Unit) {
+    Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 4.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) }
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun SeeAllScreen(title: String, videos: List<Video>, portrait: Boolean, onBack: () -> Unit, onOpen: (Video) -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        BackTitle(title, onBack)
+        LazyVerticalGrid(
+            GridCells.Adaptive(if (portrait) 150.dp else 160.dp), Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            items(videos, key = Video::url) { video ->
+                if (portrait) ShortCard(video, { onOpen(video) })
+                else PosterCard(video, { onOpen(video) }, width = Dp.Unspecified, height = 200.dp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChannelScreen(
+    name: String,
+    avatar: String,
+    feed: Feed,
+    followed: Boolean,
+    onBack: () -> Unit,
+    onFollow: () -> Unit,
+    onRetry: () -> Unit,
+    onOpen: (Video) -> Unit
+) {
+    val image = avatar.ifBlank { feed.videos.firstNotNullOfOrNull { it.avatar.ifBlank { null } }.orEmpty() }
+    Column(Modifier.fillMaxSize()) {
+        BackTitle("", onBack)
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+            item {
+                Column(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Avatar(name, image, 96.dp)
+                    Text(name, Modifier.padding(top = 12.dp, start = 20.dp, end = 20.dp),
+                        style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                    if (feed.videos.isNotEmpty()) Text(stringResource(R.string.videos_count, feed.videos.size), color = Muted,
+                        style = MaterialTheme.typography.bodyMedium)
+                    Spacer(Modifier.height(12.dp))
+                    if (followed) PillAction(stringResource(R.string.unsubscribe), Icons.Filled.Check, onFollow, active = true)
+                    else GreenPill(stringResource(R.string.subscribe), Icons.Filled.Add, onFollow)
+                }
+            }
+            if (feed.loading) item { SkeletonRows(2) }
+            if (feed.failed) item { ErrorRow(onRetry) }
+            if (!feed.loading && !feed.failed && feed.videos.isEmpty()) item { EmptyText(stringResource(R.string.no_results)) }
+            items(feed.videos, key = Video::url) { VideoRow(it, { onOpen(it) }) }
+        }
+    }
+}
+
+@Composable
+private fun FollowingScreen(channels: List<Subscription>, onOpen: (Subscription) -> Unit, onRemove: (Subscription) -> Unit) {
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        ScreenTitle(stringResource(R.string.subscriptions))
+        if (channels.isEmpty()) EmptyText(stringResource(R.string.subscriptions_empty))
+        LazyColumn(contentPadding = PaddingValues(bottom = 16.dp)) {
+            items(channels, key = Subscription::url) { channel ->
+                Row(Modifier.fillMaxWidth().clickable { onOpen(channel) }.padding(horizontal = 20.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Avatar(channel.name, "", 52.dp)
+                    Text(channel.name, Modifier.weight(1f).padding(horizontal = 16.dp), style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    PillAction(stringResource(R.string.unsubscribe), null, { onRemove(channel) })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryScreen(
+    favourites: List<Video>,
+    history: List<Video>,
+    showHistory: Boolean,
+    onShowHistory: (Boolean) -> Unit,
+    onClear: () -> Unit,
+    onOpen: (Video) -> Unit
+) {
+    var confirmClear by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        ScreenTitle(stringResource(R.string.library))
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            GreenChip(stringResource(R.string.favourites), !showHistory) { onShowHistory(false) }
+            GreenChip(stringResource(R.string.history), showHistory) { onShowHistory(true) }
+            Spacer(Modifier.weight(1f))
+            if (showHistory && history.isNotEmpty()) TextButton({ confirmClear = true }) {
+                Text(stringResource(R.string.clear_history), color = Green)
+            }
+        }
+        val videos = if (showHistory) history else favourites
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+            if (videos.isEmpty()) item { EmptyText(stringResource(R.string.library_empty)) }
+            items(videos, key = Video::url) { CompactVideoRow(it, { onOpen(it) }) }
+        }
+    }
+    if (confirmClear) AlertDialog(
+        onDismissRequest = { confirmClear = false },
+        title = { Text(stringResource(R.string.clear_history)) },
+        text = { Text(stringResource(R.string.clear_confirm)) },
+        confirmButton = {
+            TextButton({ onClear(); confirmClear = false }) { Text(stringResource(R.string.clear_history)) }
+        },
+        dismissButton = { TextButton({ confirmClear = false }) { Text(stringResource(R.string.cancel)) } }
+    )
 }
 
 @Composable
 private fun VideoDetails(
     video: Video,
+    info: VideoDetailsInfo?,
     favourite: Boolean,
     subscribed: Boolean,
     player: Player?,
+    playback: Playback,
     loading: Boolean,
     failed: Boolean,
+    autoplay: Boolean,
+    onAutoplay: (Boolean) -> Unit,
     onBack: () -> Unit,
     onRetry: () -> Unit,
     onFullscreen: () -> Unit,
     onBackground: () -> Unit,
     onShare: () -> Unit,
     onFavourite: () -> Unit,
-    onSubscribe: () -> Unit
+    onSubscribe: () -> Unit,
+    onChannel: () -> Unit,
+    onOpen: (Video) -> Unit
 ) {
-    LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item {
-            TextButton(onBack) { Text(stringResource(R.string.back)) }
-            val ratio = if (video.shorts) .78f else 16f / 9f
-            Surface(shape = MaterialTheme.shapes.large) {
-                Box {
-                    if (player == null || failed) VideoArtwork(video, ratio)
-                    else AndroidView(
-                        factory = { context -> PlayerView(context) },
-                        modifier = Modifier.fillMaxWidth().aspectRatio(ratio),
-                        onRelease = { it.player = null },
-                        update = { if (it.player !== player) it.player = player }
-                    )
-                    if (loading && !failed) CircularProgressIndicator(
-                        Modifier.align(Alignment.Center), color = Color.White
-                    )
+    var expanded by remember(video.url) { mutableStateOf(false) }
+    val ratio = if (video.shorts) .78f else 16f / 9f
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        Box(Modifier.fillMaxWidth().aspectRatio(ratio).background(Color.Black)) {
+            if (player == null || failed) Artwork(video.artwork(large = true), Modifier.fillMaxSize())
+            else AndroidView(
+                factory = { context -> PlayerView(context) },
+                modifier = Modifier.fillMaxSize(),
+                onRelease = { it.player = null },
+                update = { if (it.player !== player) it.player = player }
+            )
+            if (loading && !failed) CircularProgressIndicator(Modifier.align(Alignment.Center), color = Green)
+            IconButton(onBack, Modifier.align(Alignment.TopStart).padding(4.dp)
+                .clip(CircleShape).background(Color.Black.copy(alpha = .45f))) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back), tint = Color.White)
+            }
+        }
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+            if (failed) item {
+                Surface(Modifier.fillMaxWidth().padding(16.dp), shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.errorContainer) {
+                    Row(Modifier.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.playback_error), Modifier.weight(1f))
+                        TextButton(onRetry) { Text(stringResource(R.string.retry)) }
+                    }
                 }
             }
-        }
-        if (failed) item {
-            Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.errorContainer) {
-                Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.playback_error), Modifier.weight(1f))
-                    TextButton(onRetry) { Text(stringResource(R.string.retry)) }
+            item {
+                Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp)) {
+                    Text(video.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    val meta = listOfNotNull(
+                        viewsLabel(info?.views?.takeIf { it >= 0 } ?: video.views).ifBlank { null },
+                        (info?.uploaded?.ifBlank { null } ?: video.uploaded).ifBlank { null }
+                    ).joinToString(" • ")
+                    if (meta.isNotBlank()) Text(meta, Modifier.padding(top = 4.dp), color = Muted,
+                        style = MaterialTheme.typography.bodySmall)
                 }
             }
-        }
-        item {
-            Text(video.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            if (video.channel.isNotBlank()) Text(video.channel, style = MaterialTheme.typography.titleSmall)
-        }
-        if (player != null && !failed) item {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onFullscreen) { Text(stringResource(R.string.fullscreen)) }
-                FilledTonalButton(onBackground) { Text(stringResource(R.string.background_audio)) }
-                PlaybackSettingsButton(player)
-            }
-        }
-        item {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onFavourite) { Text(stringResource(if (favourite) R.string.unfavourite else R.string.favourite)) }
-                OutlinedButton(onShare) { Text(stringResource(R.string.share)) }
-                if (video.channelUrl.isNotBlank()) OutlinedButton(onSubscribe) {
-                    Text(stringResource(if (subscribed) R.string.unsubscribe else R.string.subscribe))
+            if (video.channel.isNotBlank()) item {
+                Row(Modifier.fillMaxWidth().clickable(enabled = video.channelUrl.isNotBlank(), onClick = onChannel)
+                    .padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Avatar(video.channel, info?.avatar?.ifBlank { null } ?: video.avatar, 42.dp)
+                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        Text(video.channel, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val subscribers = info?.subscribers ?: -1
+                        if (subscribers >= 0) Text(stringResource(R.string.subscribers_count, compactNumber(subscribers)),
+                            color = Muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (video.channelUrl.isNotBlank()) {
+                        if (subscribed) PillAction(stringResource(R.string.unsubscribe), Icons.Filled.Check, onSubscribe, active = true)
+                        else GreenPill(stringResource(R.string.subscribe), null, onSubscribe)
+                    }
                 }
             }
+            item {
+                Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val likes = info?.likes ?: -1
+                    if (likes >= 0) PillAction(compactNumber(likes), Icons.Filled.ThumbUp, {})
+                    PillAction(stringResource(if (favourite) R.string.saved else R.string.favourite),
+                        if (favourite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, onFavourite, active = favourite)
+                    PillAction(stringResource(R.string.share), Icons.Filled.Share, onShare)
+                    if (player != null && !failed) {
+                        PillAction(stringResource(R.string.fullscreen), null, onFullscreen)
+                        PillAction(stringResource(R.string.background_audio), null, onBackground)
+                        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                            PlaybackSettingsButton(player, playback,
+                                ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface))
+                        }
+                    }
+                }
+            }
+            val description = info?.description?.ifBlank { null } ?: video.description
+            if (description.isNotBlank()) item {
+                Surface(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                    shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    onClick = { expanded = !expanded }) {
+                    Column(Modifier.padding(14.dp)) {
+                        Text(description, style = MaterialTheme.typography.bodyMedium,
+                            maxLines = if (expanded) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis)
+                        Text(stringResource(if (expanded) R.string.show_less else R.string.show_more),
+                            Modifier.padding(top = 6.dp), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+            val related = info?.related.orEmpty()
+            if (related.isNotEmpty()) {
+                item {
+                    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.up_next), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.autoplay), color = Muted, style = MaterialTheme.typography.bodySmall)
+                        Spacer(Modifier.width(8.dp))
+                        Switch(autoplay, onAutoplay, colors = SwitchDefaults.colors(checkedTrackColor = Green,
+                            checkedThumbColor = Color.White))
+                    }
+                }
+                items(related, key = { "rel:" + it.url }) { CompactVideoRow(it, { onOpen(it) }) }
+            } else if (info == null && !video.direct && !failed) item { SkeletonRows(2) }
         }
-        if (video.description.isNotBlank()) item { Text(video.description) }
     }
 }
 
 @Composable
-private fun ThemeDialog(theme: Int, onTheme: (Int) -> Unit, dismiss: () -> Unit) {
+private fun SettingsDialog(
+    theme: Int,
+    onTheme: (Int) -> Unit,
+    autoplay: Boolean,
+    onAutoplay: (Boolean) -> Unit,
+    onLink: () -> Unit,
+    dismiss: () -> Unit
+) {
     AlertDialog(
         onDismissRequest = dismiss,
-        title = { Text(stringResource(R.string.theme)) },
+        title = { Text(stringResource(R.string.settings)) },
         text = {
             Column {
+                Text(stringResource(R.string.theme), fontWeight = FontWeight.Bold)
                 listOf(R.string.system, R.string.light, R.string.dark).forEachIndexed { index, label ->
                     Row(Modifier.fillMaxWidth().clickable { onTheme(index) }, verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(theme == index, onClick = null, modifier = Modifier.padding(12.dp))
+                        RadioButton(theme == index, onClick = null, modifier = Modifier.padding(12.dp),
+                            colors = RadioButtonDefaults.colors(selectedColor = Green))
                         Text(stringResource(label))
                     }
                 }
+                Row(Modifier.fillMaxWidth().clickable { onAutoplay(!autoplay) }.padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.autoplay), Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                    Switch(autoplay, onAutoplay, colors = SwitchDefaults.colors(checkedTrackColor = Green,
+                        checkedThumbColor = Color.White))
+                }
+                TextButton(onLink) { Text(stringResource(R.string.open_link), color = Green, fontWeight = FontWeight.Bold) }
             }
         },
         confirmButton = { TextButton(dismiss) { Text(stringResource(R.string.close)) } }

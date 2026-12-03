@@ -6,6 +6,8 @@ import org.schabi.newpipe.extractor.MediaFormat
 import org.schabi.newpipe.extractor.stream.AudioTrackType
 import org.schabi.newpipe.extractor.stream.DeliveryMethod
 import org.schabi.newpipe.extractor.stream.Stream
+import org.schabi.newpipe.extractor.stream.StreamExtractor
+import org.schabi.newpipe.extractor.stream.StreamInfoItem
 
 private val videoIdPattern = Regex("[a-zA-Z0-9_-]{11}")
 
@@ -34,10 +36,38 @@ internal data class PlaybackSource(
     val url: String,
     val kind: MediaKind = MediaKind.PROGRESSIVE,
     val audioUrl: String? = null,
-    val captions: List<StreamCaption> = emptyList()
+    val captions: List<StreamCaption> = emptyList(),
+    val details: VideoDetailsInfo = VideoDetailsInfo()
 )
 
-private val recentStreams = RecentResults<String, PlaybackSource>(12, 90_000)
+/** Extra metadata shown under the player, read from the same request that resolves the stream. */
+internal data class VideoDetailsInfo(
+    val views: Long = -1,
+    val likes: Long = -1,
+    val uploaded: String = "",
+    val description: String = "",
+    val avatar: String = "",
+    val subscribers: Long = -1,
+    val related: List<Video> = emptyList()
+)
+
+// Stream URLs stay valid for hours; keeping them a few minutes makes reopening and autoplay instant.
+private val recentStreams = RecentResults<String, PlaybackSource>(24, 15 * 60_000L)
+private val inFlight = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+/** Resolve a video ahead of time (e.g. the next autoplay item) so that it starts without waiting. */
+internal fun prefetchStream(url: String) {
+    val id = youtubeVideoId(url) ?: return
+    if (recentStreams.get(id) != null || !inFlight.add(id)) return
+    try {
+        youtubeStreams(url)
+    } catch (error: InterruptedException) {
+        throw error
+    } catch (_: Exception) {
+    } finally {
+        inFlight.remove(id)
+    }
+}
 
 internal fun youtubeStreams(url: String, attempt: Int = 0): PlaybackSource {
     val id = youtubeVideoId(url) ?: error("Invalid YouTube video")
@@ -45,6 +75,7 @@ internal fun youtubeStreams(url: String, attempt: Int = 0): PlaybackSource {
 
     // Only request the fields needed to start playback.
     val extractor = Catalog.streamExtractor("https://www.youtube.com/watch?v=$id")
+    val info = details(extractor)
     val captions = optional { extractor.getSubtitles(MediaFormat.VTT) }.orEmpty().mapNotNull { track ->
         val captionUrl = track.httpsUrl() ?: return@mapNotNull null
         StreamCaption(captionUrl, track.languageTag)
@@ -52,8 +83,8 @@ internal fun youtubeStreams(url: String, attempt: Int = 0): PlaybackSource {
     val hls = optional { extractor.hlsUrl }?.takeIf { it.startsWith("https://") }
     val dash = optional { extractor.dashMpdUrl }?.takeIf { it.startsWith("https://") }
     val adaptive = listOfNotNull(
-        hls?.let { PlaybackSource(it, MediaKind.HLS, captions = captions) },
-        dash?.let { PlaybackSource(it, MediaKind.DASH, captions = captions) }
+        hls?.let { PlaybackSource(it, MediaKind.HLS, captions = captions, details = info) },
+        dash?.let { PlaybackSource(it, MediaKind.DASH, captions = captions, details = info) }
     )
     if (attempt == 0 && adaptive.isNotEmpty()) {
         return adaptive.first().also { recentStreams.put(id, it) }
@@ -72,10 +103,31 @@ internal fun youtubeStreams(url: String, attempt: Int = 0): PlaybackSource {
         .maxByOrNull { it.height }
         ?.progressiveUrl()
     val variants = adaptive + listOfNotNull(
-        muxedVideo?.let { PlaybackSource(it, captions = captions) },
-        pairedVideo?.let { video -> audio?.let { PlaybackSource(video, audioUrl = it, captions = captions) } }
+        muxedVideo?.let { PlaybackSource(it, captions = captions, details = info) },
+        pairedVideo?.let { video -> audio?.let { PlaybackSource(video, audioUrl = it, captions = captions, details = info) } }
     )
     return chooseVariant(variants, attempt).also { recentStreams.put(id, it) }
+}
+
+private fun details(extractor: StreamExtractor): VideoDetailsInfo {
+    val description = optional { extractor.description }?.let { text ->
+        if (text.type == org.schabi.newpipe.extractor.stream.Description.HTML) {
+            androidx.core.text.HtmlCompat.fromHtml(text.content, androidx.core.text.HtmlCompat.FROM_HTML_MODE_LEGACY).toString()
+        } else text.content
+    }.orEmpty().trim()
+    val related = optional { extractor.relatedItems?.items }.orEmpty()
+        .filterIsInstance<StreamInfoItem>()
+        .map { with(Catalog) { it.video() } }
+        .filter { youtubeVideoId(it.url) != null }
+    return VideoDetailsInfo(
+        views = optional { extractor.viewCount } ?: -1,
+        likes = optional { extractor.likeCount } ?: -1,
+        uploaded = optional { extractor.textualUploadDate }.orEmpty(),
+        description = description,
+        avatar = optional { extractor.uploaderAvatars.bestImage(88) }.orEmpty(),
+        subscribers = optional { extractor.uploaderSubscriberCount } ?: -1,
+        related = related
+    )
 }
 
 private inline fun <T> optional(value: () -> T): T? = try {

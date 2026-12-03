@@ -59,41 +59,193 @@ abstract class LibraryDao {
     abstract suspend fun clearHistory()
 }
 
-@Database(entities = [Video::class, Subscription::class], version = 1, exportSchema = false)
+@Database(entities = [Video::class, Subscription::class], version = 2, exportSchema = false)
 abstract class LibraryDatabase : RoomDatabase() {
     abstract fun library(): LibraryDao
 }
 
-data class Feed(val videos: List<Video> = emptyList(), val loading: Boolean = false, val failed: Boolean = false)
+internal val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
+    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE videos ADD COLUMN views INTEGER NOT NULL DEFAULT -1")
+        db.execSQL("ALTER TABLE videos ADD COLUMN uploaded TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE videos ADD COLUMN avatar TEXT NOT NULL DEFAULT ''")
+    }
+}
+
+data class Feed(
+    val videos: List<Video> = emptyList(),
+    val loading: Boolean = false,
+    val failed: Boolean = false,
+    val loadingMore: Boolean = false,
+    val hasMore: Boolean = false
+)
+
+/** Small JSON snapshot of a feed so the next launch shows content immediately. */
+internal object FeedCache {
+    fun write(file: java.io.File, videos: List<Video>) = runCatching {
+        val array = org.json.JSONArray()
+        videos.take(60).forEach { video ->
+            array.put(org.json.JSONObject()
+                .put("url", video.url).put("title", video.title).put("channel", video.channel)
+                .put("channelUrl", video.channelUrl).put("image", video.image).put("duration", video.duration)
+                .put("shorts", video.shorts).put("views", video.views).put("uploaded", video.uploaded)
+                .put("avatar", video.avatar))
+        }
+        val temporary = java.io.File(file.parentFile, file.name + ".tmp")
+        temporary.writeText(array.toString())
+        temporary.renameTo(file)
+    }
+
+    fun read(file: java.io.File): List<Video> = runCatching {
+        if (!file.exists()) return emptyList()
+        val array = org.json.JSONArray(file.readText())
+        (0 until array.length()).map { index ->
+            val item = array.getJSONObject(index)
+            Video(
+                url = item.getString("url"), title = item.getString("title"),
+                channel = item.optString("channel"), channelUrl = item.optString("channelUrl"),
+                image = item.optString("image"), duration = item.optLong("duration"),
+                shorts = item.optBoolean("shorts"), views = item.optLong("views", -1),
+                uploaded = item.optString("uploaded"), avatar = item.optString("avatar")
+            )
+        }
+    }.getOrDefault(emptyList())
+}
 
 class WrzutaModel(app: Application) : AndroidViewModel(app) {
-    private val database = Room.databaseBuilder(app, LibraryDatabase::class.java, "library.db").build()
+    private val database = Room.databaseBuilder(app, LibraryDatabase::class.java, "library.db")
+        .addMigrations(MIGRATION_1_2).build()
     private val library = database.library()
     val favourites = library.favourites()
     val history = library.history()
     val subscriptions = library.subscriptions()
     private val preferences = app.getSharedPreferences("display", 0)
-    val theme = MutableStateFlow(preferences.getInt("theme", 0))
+    val theme = MutableStateFlow(preferences.getInt("theme", 2))
+    val promoHidden = MutableStateFlow(preferences.getBoolean("promo_hidden", false))
+    val autoplay = MutableStateFlow(preferences.getBoolean("autoplay", true))
+    val details = MutableStateFlow<VideoDetailsInfo?>(null)
+    val suggestions = MutableStateFlow<List<String>>(emptyList())
+    private val homeCache = java.io.File(app.cacheDir, "home-feed.json")
+    private var nextSearch: (() -> ResultPage)? = null
+    private var shortsRequested = false
+    private var suggestJob: kotlinx.coroutines.Job? = null
+    private var moreJob: kotlinx.coroutines.Job? = null
+    private val suggestionCache = RecentResults<String, List<String>>(64, 600_000)
     val home = MutableStateFlow(Feed(loading = true))
     val search = MutableStateFlow(Feed())
     val shorts = MutableStateFlow(Feed(loading = true))
     val uploads = MutableStateFlow(Feed())
     val selection = MutableStateFlow<Video?>(null)
     val query = MutableStateFlow("")
-    private val searchResults = RecentResults<String, List<Video>>(24, 300_000)
-    val recentSearches = MutableStateFlow<List<String>>(emptyList())
+    private val searchResults = RecentResults<String, ResultPage>(24, 300_000)
+    val recentSearches = MutableStateFlow(
+        preferences.getString("recent_searches", "").orEmpty().split('\n').filter(String::isNotBlank)
+    )
     private var searchJob: kotlinx.coroutines.Job? = null
     private var uploadsJob: kotlinx.coroutines.Job? = null
 
-    init { refreshHome() }
+    init {
+        viewModelScope.launch {
+            val cached = withContext(Dispatchers.IO) { FeedCache.read(homeCache) }
+            if (cached.isNotEmpty() && home.value.videos.size <= 1) {
+                home.value = home.value.copy(videos = (listOf(Catalog.sample) + cached).distinctBy(Video::url))
+            }
+        }
+        refreshHome()
+    }
+
+    fun hidePromo() {
+        preferences.edit().putBoolean("promo_hidden", true).apply()
+        promoHidden.value = true
+    }
+
+    fun setAutoplay(value: Boolean) {
+        preferences.edit().putBoolean("autoplay", value).apply()
+        autoplay.value = value
+    }
+
+    /** Resolve a stream in the background so that tapping it, or autoplay, starts at once. */
+    fun prefetch(video: Video?) {
+        if (video == null || video.direct) return
+        viewModelScope.launch(Dispatchers.IO) { prefetchStream(video.url) }
+    }
+
+    fun suggest(text: String) {
+        suggestJob?.cancel()
+        val term = text.trim()
+        if (term.isEmpty()) {
+            suggestions.value = emptyList()
+            return
+        }
+        val key = term.lowercase(java.util.Locale.ROOT)
+        suggestionCache.get(key)?.let {
+            suggestions.value = it
+            return
+        }
+        suggestJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(180)
+            val found = try {
+                withContext(Dispatchers.IO) { Catalog.suggestions(term) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                return@launch
+            }
+            suggestionCache.put(key, found)
+            suggestions.value = found
+        }
+    }
+
+    fun removeRecentSearch(term: String) {
+        recentSearches.value = recentSearches.value - term
+        preferences.edit().putString("recent_searches", recentSearches.value.joinToString("\n")).apply()
+    }
+
+    fun loadMoreSearch() {
+        val next = nextSearch ?: return
+        val current = search.value
+        if (current.loading || current.loadingMore || moreJob?.isActive == true) return
+        search.value = current.copy(loadingMore = true)
+        moreJob = viewModelScope.launch {
+            try {
+                val page = withContext(Dispatchers.IO) { next() }
+                nextSearch = page.next
+                search.value = search.value.copy(
+                    videos = (search.value.videos + page.videos).distinctBy(Video::url),
+                    loadingMore = false, hasMore = page.next != null
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                search.value = search.value.copy(loadingMore = false)
+            }
+        }
+    }
 
     fun setTheme(value: Int) {
         preferences.edit().putInt("theme", value).apply()
         theme.value = value
     }
 
-    fun refreshHome() = load(home, listOf(Catalog.sample)) { Catalog.home() }
-    fun refreshShorts() = load(shorts) { Catalog.search("#shorts", shorts = true) }
+    fun refreshHome() = viewModelScope.launch {
+        val shown = home.value.videos.ifEmpty { listOf(Catalog.sample) }
+        home.value = Feed(shown, loading = true)
+        home.value = try {
+            val fresh = withContext(Dispatchers.IO) { Catalog.home().also { FeedCache.write(homeCache, it) } }
+            Feed((listOf(Catalog.sample) + fresh).distinctBy(Video::url))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            Feed(home.value.videos.ifEmpty { shown }, failed = true)
+        }
+        // Warm up the hero video and the Shorts tab while the user is looking at the home screen.
+        prefetch(home.value.videos.firstOrNull { !it.direct })
+        if (shorts.value.videos.isEmpty() && !shortsRequested) refreshShorts()
+    }
+    fun refreshShorts(): kotlinx.coroutines.Job {
+        shortsRequested = true
+        return load(shorts) { Catalog.search("#shorts", shorts = true) }
+    }
 
     fun searchFor(text: String) {
         val term = text.trim()
@@ -102,15 +254,31 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
         val key = term.lowercase(java.util.Locale.ROOT)
         query.value = term
         val recent = recentSearches.value.filterNot { it.equals(term, ignoreCase = true) }
-        recentSearches.value = (listOf(term) + recent).take(6)
+        recentSearches.value = (listOf(term) + recent).take(12)
+        preferences.edit().putString("recent_searches", recentSearches.value.joinToString("\n")).apply()
+        suggestJob?.cancel()
+        suggestions.value = emptyList()
         searchJob?.cancel()
+        moreJob?.cancel()
         val cached = searchResults.get(key)
         if (cached != null) {
-            search.value = Feed(cached)
+            nextSearch = cached.next
+            search.value = Feed(cached.videos, hasMore = cached.next != null)
             return
         }
-        searchJob = load(search) {
-            Catalog.search(term).also { searchResults.put(key, it) }
+        nextSearch = null
+        searchJob = viewModelScope.launch {
+            search.value = Feed(loading = true)
+            search.value = try {
+                val page = withContext(Dispatchers.IO) { Catalog.searchPage(term) }
+                searchResults.put(key, page)
+                nextSearch = page.next
+                Feed(page.videos, hasMore = page.next != null)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                Feed(failed = true)
+            }
         }
     }
 

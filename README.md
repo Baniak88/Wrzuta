@@ -15,6 +15,13 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 The repository pins Gradle 8.11.1, Android Gradle Plugin 8.9.3, Kotlin 2.1.21, Compose BOM 2025.05.01, Media3 1.7.1, Room 2.7.2 and NewPipe Extractor v0.27.1.
 
+## What's new in 1.5
+
+- New dark look with a green accent: a full-bleed hero with **Play**, **Add** and **Info**, a dismissible "Paste & play" card, poster carousels with **See all**, round "Continue watching" artwork, popular channel avatars and a Shorts row. The light theme is still available in Settings.
+- YouTube-style search: live suggestions while typing, saved recent searches, endless scrolling through result pages, and All / Videos / Shorts filters.
+- YouTube-style watch page: views, upload date, likes, the channel with its avatar and a Follow button, an expandable description, and **Up next** related videos with autoplay.
+- Faster loading: the home feed is cached on the device and shown immediately at launch, the hero and the next autoplay video are resolved in advance, recently resolved streams and suggestions are reused, and HTTP connections are kept alive between requests.
+
 ## Playback and catalogue
 
 - **Discover** shows an included starter film and the upstream public feed. **Search** and **Shorts** use NewPipe Extractor. Shorts are drawn from items marked as short-form by the upstream catalogue. If a request fails, Wrzuta offers a retry and keeps the starter film available.

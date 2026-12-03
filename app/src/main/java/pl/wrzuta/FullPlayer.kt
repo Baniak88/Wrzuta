@@ -31,7 +31,8 @@ internal data class Playback(
     val playing: Boolean = false,
     val error: Boolean = false,
     val tracks: Tracks = Tracks.EMPTY,
-    val speed: Float = 1f
+    val speed: Float = 1f,
+    val ended: Boolean = false
 )
 
 @Composable
@@ -43,7 +44,8 @@ internal fun rememberPlayback(player: Player?): Playback {
         playing = player.playWhenReady && player.playbackState != Player.STATE_ENDED && player.playerError == null,
         error = player.playerError != null,
         tracks = player.currentTracks,
-        speed = player.playbackParameters.speed
+        speed = player.playbackParameters.speed,
+        ended = player.playbackState == Player.STATE_ENDED
     )
     var playback by remember(player) { mutableStateOf(current()) }
     DisposableEffect(player) {
