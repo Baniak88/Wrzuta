@@ -164,6 +164,15 @@ internal fun navigationPlayer(player: Player, next: () -> (() -> Unit)?, previou
         override fun seekToPreviousMediaItem() = previous()?.invoke() ?: seekTo(0)
     }
 
+/** Replaces the controller's solid bottom band with a gradient that fades into the picture. */
+internal fun PlayerView.fadeControllerBars() {
+    findViewById<android.view.View>(androidx.media3.ui.R.id.exo_bottom_bar)?.background =
+        android.graphics.drawable.GradientDrawable(
+            android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP,
+            intArrayOf(0x99000000.toInt(), 0x40000000, 0x00000000)
+        )
+}
+
 /** Quality choices for progressive YouTube sources; empty when the player picks adaptive tracks itself. */
 internal class QualityChoice(val labels: List<String>, val selected: Int, val onSelect: (Int) -> Unit)
 
@@ -249,6 +258,7 @@ internal fun FullPlayer(
                     setFullscreenButtonClickListener { onClose() }
                     controllerShowTimeoutMs = 3000
                     playerView = this
+                    fadeControllerBars()
                     // Double tap seeks, swipes on the left/right edge set brightness/volume,
                     // a swipe down in the middle leaves full screen as in the YouTube app.
                     installGestures(player, seekLabel, ::showHint, onSwipeDown = onClose, onSwipeUp = null) { left, delta ->

@@ -14,6 +14,7 @@ import androidx.room.Transaction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -99,6 +100,9 @@ data class HomeSection(val id: String, val visible: Boolean = true) {
     }
 }
 
+/** Shorts opened in the vertical viewer: the list being swiped and the first one shown. */
+data class ShortsSession(val videos: List<Video>, val start: Int)
+
 data class Feed(
     val videos: List<Video> = emptyList(),
     val loading: Boolean = false,
@@ -156,6 +160,8 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
     val startTab = MutableStateFlow(preferences.getString("start_tab", "HOME").orEmpty())
     /** The video loaded in the player, so the mini player can reopen its watch page. */
     val nowPlaying = MutableStateFlow<Video?>(null)
+    val shortsSession = MutableStateFlow<ShortsSession?>(null)
+    private var warming: Pair<String, kotlinx.coroutines.Deferred<ResultPage>>? = null
     val suggestions = MutableStateFlow<List<String>>(emptyList())
     private val homeCache = java.io.File(app.cacheDir, "home-feed.json")
     private var nextSearch: (() -> ResultPage)? = null
@@ -275,6 +281,17 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
             }
             suggestionCache.put(key, found)
             suggestions.value = found
+            warmSearch(term, key)
+        }
+    }
+
+    /** Runs the search for the typed text while the user still reads suggestions, so Enter is instant. */
+    private fun warmSearch(term: String, key: String) {
+        if (searchResults.get(key) != null || warming?.first == key) return
+        val job = viewModelScope.async(Dispatchers.IO) { Catalog.searchPage(term) }
+        warming = key to job
+        viewModelScope.launch {
+            runCatching { job.await() }.getOrNull()?.let { searchResults.put(key, it) }
         }
     }
 
@@ -321,7 +338,7 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
             Feed(home.value.videos.ifEmpty { shown }, failed = true)
         }
         // Warm up the hero video and the Shorts tab while the user is looking at the home screen.
-        prefetch(home.value.videos.firstOrNull { !it.direct })
+        home.value.videos.filterNot { it.direct }.take(3).forEach(::prefetch)
         if (shorts.value.videos.isEmpty() && !shortsRequested) refreshShorts()
     }
     fun refreshShorts(): kotlinx.coroutines.Job {
@@ -354,7 +371,9 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
         searchJob = viewModelScope.launch {
             search.value = Feed(loading = true)
             search.value = try {
-                val page = withContext(Dispatchers.IO) { Catalog.searchPage(term) }
+                val warm = warming?.takeIf { it.first == key }?.second
+                val page = warm?.let { runCatching { it.await() }.getOrNull() }
+                    ?: withContext(Dispatchers.IO) { Catalog.searchPage(term) }
                 searchResults.put(key, page)
                 nextSearch = page.next
                 page.videos.take(2).forEach(::prefetch)

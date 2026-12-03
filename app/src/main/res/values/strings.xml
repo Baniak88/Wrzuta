@@ -111,4 +111,5 @@
     <string name="chip_movies">Movies</string>
     <string name="chip_cooking">Cooking</string>
     <string name="chip_science">Science</string>
+    <string name="following">Following</string>
 </resources>

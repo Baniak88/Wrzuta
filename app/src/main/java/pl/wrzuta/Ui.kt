@@ -73,11 +73,25 @@ internal fun compactNumber(value: Long): String =
 internal fun viewsLabel(views: Long): String =
     if (views < 0) "" else stringResource(R.string.views_count, compactNumber(views))
 
+/** Relative upload time ("2 tyg. temu") for stored "@epoch" values; plain text is shown as it is. */
+internal fun uploadedText(value: String): String {
+    val millis = when {
+        value.startsWith("@") -> value.drop(1).toLongOrNull() ?: return ""
+        // Watch pages give an ISO date such as 2026-11-15T03:00:09-08:00.
+        Regex("""\d{4}-\d{2}-\d{2}T.*""").matches(value) ->
+            runCatching { java.time.OffsetDateTime.parse(value).toInstant().toEpochMilli() }.getOrNull() ?: return value
+        else -> return value
+    }
+    return android.text.format.DateUtils.getRelativeTimeSpanString(
+        millis, System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS
+    ).toString()
+}
+
 @Composable
 internal fun metaLine(video: Video, withChannel: Boolean = true): String = listOfNotNull(
     video.channel.takeIf { withChannel && it.isNotBlank() },
     viewsLabel(video.views).ifBlank { null },
-    video.uploaded.ifBlank { null }
+    uploadedText(video.uploaded).ifBlank { null }
 ).joinToString(" • ")
 
 @Composable

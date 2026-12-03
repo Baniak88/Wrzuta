@@ -63,10 +63,7 @@ private val inFlight = java.util.concurrent.ConcurrentHashMap.newKeySet<String>(
 internal fun prefetchStream(url: String) {
     val id = youtubeVideoId(url) ?: return
     if (recentStreams.get(id) != null || !inFlight.add(id)) return
-    if (!prefetchSlots.tryAcquire()) {
-        inFlight.remove(id)
-        return
-    }
+    prefetchSlots.acquire()
     try {
         youtubeStreams(url)
     } catch (error: InterruptedException) {
@@ -78,9 +75,38 @@ internal fun prefetchStream(url: String) {
     }
 }
 
+private val pending = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.CompletableFuture<PlaybackSource>>()
+
+/**
+ * Resolves a YouTube video for playback. A tap on a video that is already being resolved in the
+ * background (prefetch) waits for that work instead of starting a second, slower extraction.
+ */
 internal fun youtubeStreams(url: String, attempt: Int = 0): PlaybackSource {
     val id = youtubeVideoId(url) ?: error("Invalid YouTube video")
-    if (attempt == 0) recentStreams.get(id)?.let { return it }
+    if (attempt != 0) return resolveStreams(id, attempt)
+    recentStreams.get(id)?.let { return it }
+    val mine = java.util.concurrent.CompletableFuture<PlaybackSource>()
+    val running = pending.putIfAbsent(id, mine)
+    if (running != null) {
+        return try {
+            running.get(30, java.util.concurrent.TimeUnit.SECONDS)
+        } catch (error: InterruptedException) {
+            throw error
+        } catch (_: Exception) {
+            resolveStreams(id, 0)
+        }
+    }
+    try {
+        return resolveStreams(id, 0).also(mine::complete)
+    } catch (error: Throwable) {
+        mine.completeExceptionally(error)
+        throw error
+    } finally {
+        pending.remove(id, mine)
+    }
+}
+
+private fun resolveStreams(id: String, attempt: Int): PlaybackSource {
 
     // Only request the fields needed to start playback.
     val extractor = Catalog.streamExtractor("https://www.youtube.com/watch?v=$id")
@@ -136,7 +162,8 @@ private fun details(extractor: StreamExtractor): VideoDetailsInfo {
     return VideoDetailsInfo(
         views = optional { extractor.viewCount } ?: -1,
         likes = optional { extractor.likeCount } ?: -1,
-        uploaded = optional { extractor.textualUploadDate }.orEmpty(),
+        uploaded = uploadedLabel(optional { extractor.uploadDate?.offsetDateTime()?.toInstant()?.toEpochMilli() },
+            optional { extractor.textualUploadDate }),
         description = description,
         avatar = optional { extractor.uploaderAvatars.bestImage(88) }.orEmpty(),
         subscribers = optional { extractor.uploaderSubscriberCount } ?: -1,

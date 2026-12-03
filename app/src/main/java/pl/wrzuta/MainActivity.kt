@@ -28,6 +28,8 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.VerticalPager
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
@@ -335,10 +337,16 @@ class MainActivity : ComponentActivity() {
                 immersive(fullscreen || pip)
                 onDispose { immersive(false) }
             }
-            BackHandler(!pip && !fullscreen && (settings || selected != null || seeAll.isNotEmpty() ||
+            val shortsSession by model.shortsSession.collectAsStateWithLifecycle()
+            // Shorts loop like on YouTube while the vertical viewer is open.
+            LaunchedEffect(shortsSession != null, player) {
+                player?.repeatMode = if (shortsSession != null) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+            }
+            BackHandler(!pip && !fullscreen && (settings || shortsSession != null || selected != null || seeAll.isNotEmpty() ||
                 channelUrl.isNotEmpty() || current.name != startTab)) {
                 when {
                     settings -> settings = false
+                    shortsSession != null -> closeShorts()
                     selected != null -> model.selection.value = null
                     seeAll.isNotEmpty() -> seeAll = ""
                     channelUrl.isNotEmpty() -> channelUrl = ""
@@ -395,7 +403,8 @@ class MainActivity : ComponentActivity() {
                 snackbarHost = { SnackbarHost(snackbar) },
                 bottomBar = {
                     Column(Modifier.background(MaterialTheme.colorScheme.background)) {
-                        if (player != null && playback.title.isNotBlank() && playback.mediaId != selected?.url) {
+                        if (player != null && shortsSession == null && playback.title.isNotBlank() &&
+                            playback.mediaId != selected?.url) {
                             MiniPlayer(player, playback, onOpen = {
                                 // Like YouTube: the mini player expands back to the watch page.
                                 val playing = model.nowPlaying.value
@@ -406,6 +415,7 @@ class MainActivity : ComponentActivity() {
                             })
                         }
                         BottomNavigation(current) { item ->
+                            if (shortsSession != null) closeShorts()
                             tab = item.name
                             settings = false
                             channelUrl = ""
@@ -417,8 +427,38 @@ class MainActivity : ComponentActivity() {
             ) { insets ->
                 Box(Modifier.padding(bottom = insets.calculateBottomPadding()).fillMaxSize()) {
                     val video = selected
-                    val open = { item: Video -> openVideo(item) }
+                    val open = { item: Video ->
+                        if (item.shorts) {
+                            // Shorts open in the vertical viewer, continuing with the rest of the Shorts feed.
+                            val feed = model.shorts.value.videos
+                            val index = feed.indexOfFirst { it.url == item.url }
+                            if (index >= 0) openShorts(feed, index)
+                            else openShorts(listOf(item) + feed.filter { it.url != item.url }, 0)
+                        } else openVideo(item)
+                    }
                     when {
+                        shortsSession != null && !settings -> ShortsViewer(
+                            shortsSession!!, player, playback,
+                            loading = resolving || player == null || playback.buffering,
+                            failed = streamFailed || (playback.mediaId == selected?.url && playback.error),
+                            favourites = favourites,
+                            onPage = { item ->
+                                model.details.value = null
+                                model.selection.value = item
+                            },
+                            onPrefetch = model::prefetch,
+                            onClose = ::closeShorts,
+                            onFavourite = { model.favourite(it) },
+                            onShare = { item ->
+                                startActivity(Intent.createChooser(
+                                    Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, item.url), null))
+                            },
+                            onChannel = { item ->
+                                closeShorts()
+                                openChannel(item.channelUrl, item.channel, item.avatar)
+                            },
+                            onRetry = retryPlayback
+                        )
                         settings -> SettingsScreen(
                             theme, model::setTheme,
                             language = model.language.collectAsStateWithLifecycle().value,
@@ -543,6 +583,21 @@ class MainActivity : ComponentActivity() {
                     shorts = id != null && URI(url).path.startsWith("/shorts/")))
                 linkDialog = false
             }
+        }
+    }
+
+    private fun openShorts(videos: List<Video>, index: Int) {
+        model.shortsSession.value = ShortsSession(videos, index)
+        model.details.value = null
+        model.selection.value = videos[index]
+    }
+
+    private fun closeShorts() {
+        model.shortsSession.value = null
+        model.selection.value = null
+        controller?.run {
+            stop()
+            clearMediaItems()
         }
     }
 
@@ -1279,6 +1334,7 @@ private fun VideoDetails(
                     PlayerView(context).apply {
                         keepScreenOn = true
                         controllerShowTimeoutMs = 3000
+                        fadeControllerBars()
                         setFullscreenButtonClickListener { onFullscreen() }
                         // YouTube watch page: swipe the video down to minimize, up for full screen.
                         installGestures(player, seekLabel, { hint = it }, onSwipeDown = onBack, onSwipeUp = onFullscreen)
@@ -1313,7 +1369,7 @@ private fun VideoDetails(
                     Text(video.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     val meta = listOfNotNull(
                         viewsLabel(info?.views?.takeIf { it >= 0 } ?: video.views).ifBlank { null },
-                        (info?.uploaded?.ifBlank { null } ?: video.uploaded).ifBlank { null }
+                        uploadedText(info?.uploaded?.ifBlank { null } ?: video.uploaded).ifBlank { null }
                     ).joinToString(" • ")
                     if (meta.isNotBlank()) Text(meta, Modifier.padding(top = 4.dp), color = Muted,
                         style = MaterialTheme.typography.bodySmall)
@@ -1330,7 +1386,7 @@ private fun VideoDetails(
                             color = Muted, style = MaterialTheme.typography.bodySmall)
                     }
                     if (video.channelUrl.isNotBlank()) {
-                        if (subscribed) PillAction(stringResource(R.string.unsubscribe), Icons.Filled.Check, onSubscribe, active = true)
+                        if (subscribed) PillAction(stringResource(R.string.following), Icons.Filled.Check, onSubscribe, active = true)
                         else GreenPill(stringResource(R.string.subscribe), null, onSubscribe)
                     }
                 }
@@ -1412,4 +1468,131 @@ private fun DirectLinkDialog(dismiss: () -> Unit, onOpen: (String, String) -> Un
         confirmButton = { TextButton({ onOpen(input.trim(), if (youtubeLink) "" else captionUrl) }, enabled = valid) { Text(stringResource(R.string.play)) } },
         dismissButton = { TextButton(dismiss) { Text(stringResource(R.string.cancel)) } }
     )
+}
+
+/** YouTube-style Shorts: full-height vertical pages, swipe up for the next one, tap to pause. */
+@Composable
+private fun ShortsViewer(
+    session: ShortsSession,
+    player: Player?,
+    playback: Playback,
+    loading: Boolean,
+    failed: Boolean,
+    favourites: List<Video>,
+    onPage: (Video) -> Unit,
+    onPrefetch: (Video?) -> Unit,
+    onClose: () -> Unit,
+    onFavourite: (Video) -> Unit,
+    onShare: (Video) -> Unit,
+    onChannel: (Video) -> Unit,
+    onRetry: () -> Unit
+) {
+    val videos = session.videos
+    val pager = rememberPagerState(initialPage = session.start.coerceIn(0, videos.lastIndex)) { videos.size }
+    LaunchedEffect(pager, videos) {
+        snapshotFlow { pager.settledPage }.collect { page ->
+            onPage(videos[page])
+            onPrefetch(videos.getOrNull(page + 1))
+            onPrefetch(videos.getOrNull(page + 2))
+        }
+    }
+    var progress by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(player, playback.playing, playback.mediaId) {
+        while (player != null) {
+            val duration = player.duration
+            progress = if (duration > 0) (player.currentPosition.toFloat() / duration).coerceIn(0f, 1f) else 0f
+            if (!playback.playing) break
+            kotlinx.coroutines.delay(200)
+        }
+    }
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        VerticalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { videos[it].url }) { page ->
+            val video = videos[page]
+            val active = page == pager.settledPage
+            val playing = active && player != null && playback.mediaId == video.url && !failed
+            Box(Modifier.fillMaxSize()) {
+                Artwork(video.artwork(), Modifier.fillMaxSize())
+                if (playing) AndroidView(
+                    factory = { context ->
+                        PlayerView(context).apply {
+                            useController = false
+                            setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                            this.player = player
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                    update = {
+                        if (it.player !== player) it.player = player
+                        it.resizeMode = if (playback.portrait) AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                        else AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    },
+                    onRelease = { it.player = null }
+                )
+                // Tap anywhere to pause or resume, as in the YouTube app.
+                Box(Modifier.fillMaxSize().clickable(
+                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                    indication = null
+                ) {
+                    if (player != null && playing) {
+                        if (playback.playing) player.pause() else player.play()
+                    }
+                })
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+                    0f to Color.Black.copy(alpha = .35f), .18f to Color.Transparent, .62f to Color.Transparent,
+                    1f to Color.Black.copy(alpha = .8f))))
+                if (active && loading && !failed) CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
+                if (playing && !playback.playing && !loading) Icon(Icons.Filled.PlayArrow, null,
+                    Modifier.align(Alignment.Center).size(72.dp).clip(CircleShape).background(Color.Black.copy(alpha = .4f))
+                        .padding(12.dp), tint = Color.White)
+                if (active && failed) Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(stringResource(R.string.playback_error), color = Color.White, textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 32.dp))
+                    Spacer(Modifier.height(12.dp))
+                    GreenPill(stringResource(R.string.retry), Icons.Filled.Refresh, onRetry)
+                }
+                Column(Modifier.align(Alignment.BottomEnd).padding(end = 10.dp, bottom = 28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                    val saved = favourites.any { it.url == video.url }
+                    ShortsAction(if (saved) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                        stringResource(if (saved) R.string.saved else R.string.favourite), if (saved) Green else Color.White) {
+                        onFavourite(video)
+                    }
+                    ShortsAction(Icons.Filled.Share, stringResource(R.string.share), Color.White) { onShare(video) }
+                }
+                Column(Modifier.align(Alignment.BottomStart).fillMaxWidth(.8f).padding(start = 14.dp, bottom = 24.dp)) {
+                    if (video.channel.isNotBlank()) Row(
+                        Modifier.clip(CircleShape).clickable(enabled = video.channelUrl.isNotBlank()) { onChannel(video) }
+                            .padding(end = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Avatar(video.channel, video.avatar, 32.dp)
+                        Text(video.channel, Modifier.padding(start = 8.dp), color = Color.White, fontWeight = FontWeight.SemiBold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Text(video.title, Modifier.padding(top = 8.dp), color = Color.White,
+                        style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    val views = viewsLabel(video.views)
+                    if (views.isNotBlank()) Text(views, color = Color.White.copy(alpha = .75f), style = MaterialTheme.typography.labelSmall)
+                }
+                if (playing) LinearProgressIndicator({ progress }, Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp),
+                    color = Color.White, trackColor = Color.White.copy(alpha = .25f), drawStopIndicator = {})
+            }
+        }
+        Row(Modifier.fillMaxWidth().statusBarsPadding().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back), tint = Color.White) }
+            Text(stringResource(R.string.shorts), color = Color.White, style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun ShortsAction(icon: ImageVector, label: String, tint: Color, onClick: () -> Unit) {
+    Column(Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(46.dp).clip(CircleShape).background(Color.Black.copy(alpha = .35f)), contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = tint, modifier = Modifier.size(26.dp))
+        }
+        Text(label, color = Color.White, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+    }
 }

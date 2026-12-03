@@ -189,10 +189,15 @@ internal object Catalog {
         description = shortDescription.orEmpty(),
         shorts = isShortFormContent,
         views = viewCount,
-        uploaded = textualUploadDate.orEmpty(),
+        uploaded = uploadedLabel(runCatching { uploadDate?.offsetDateTime()?.toInstant()?.toEpochMilli() }.getOrNull(),
+            textualUploadDate),
         avatar = runCatching { uploaderAvatars.bestImage(68) }.getOrDefault("")
     )
 }
+
+/** "@<epoch ms>" when the date is known (shown as relative time in the user's language), else YouTube's text. */
+internal fun uploadedLabel(epochMillis: Long?, text: String?): String =
+    epochMillis?.takeIf { it > 0 }?.let { "@$it" } ?: text.orEmpty()
 
 internal fun List<Image>.bestImage(minWidth: Int): String =
     (firstOrNull { it.width >= minWidth } ?: lastOrNull())?.url.orEmpty()
