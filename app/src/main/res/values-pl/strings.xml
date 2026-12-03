@@ -10,7 +10,6 @@
     <string name="settings">Ustawienia</string>
     <string name="player_unavailable">Odtwarzacz jest niedostępny. Otwórz ponownie Wrzutę, aby się połączyć.</string>
     <string name="pip_unavailable">Tryb obrazu w obrazie jest niedostępny na tym urządzeniu.</string>
-    <string name="external_unavailable">Nie można otworzyć tego linku.</string>
     <string name="play">Odtwórz</string>
     <string name="pause">Wstrzymaj</string>
     <string name="close">Zamknij</string>
@@ -29,7 +28,6 @@
     <string name="library_empty">Ta lista jest pusta.</string>
     <string name="catalog_error">Katalog jest niedostępny. Spróbuj ponownie za chwilę.</string>
     <string name="retry">Ponów</string>
-    <string name="open_youtube">Otwórz w YouTube</string>
     <string name="favourite">Zapisz</string>
     <string name="unfavourite">Usuń z ulubionych</string>
     <string name="direct_stream">Bezpośrednia transmisja</string>
@@ -56,4 +54,5 @@
     <string name="no_other_tracks">Brak innych ścieżek.</string>
     <string name="track_number">Ścieżka %1$d</string>
     <string name="background_audio">Dźwięk w tle</string>
+    <string name="youtube_embed_unavailable">Nie udało się odtworzyć tego filmu. YouTube może blokować jego osadzanie lub połączenie jest niedostępne.</string>
 </resources>

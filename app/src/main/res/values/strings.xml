@@ -10,7 +10,6 @@
     <string name="settings">Settings</string>
     <string name="player_unavailable">The player is unavailable. Reopen Wrzuta to reconnect.</string>
     <string name="pip_unavailable">Picture-in-picture is unavailable on this device.</string>
-    <string name="external_unavailable">This link could not be opened.</string>
     <string name="play">Play</string>
     <string name="pause">Pause</string>
     <string name="close">Close</string>
@@ -29,7 +28,6 @@
     <string name="library_empty">This list is empty.</string>
     <string name="catalog_error">The catalogue is unavailable. Try again in a moment.</string>
     <string name="retry">Retry</string>
-    <string name="open_youtube">Open on YouTube</string>
     <string name="favourite">Save</string>
     <string name="unfavourite">Remove saved</string>
     <string name="direct_stream">Direct stream</string>
@@ -56,4 +54,5 @@
     <string name="no_other_tracks">No other tracks are available.</string>
     <string name="track_number">Track %1$d</string>
     <string name="background_audio">Background audio</string>
+    <string name="youtube_embed_unavailable">YouTube could not play this video here. Embedding may be disabled, or the connection may be unavailable.</string>
 </resources>

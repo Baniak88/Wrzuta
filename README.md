@@ -1,6 +1,6 @@
 # Wrzuta
 
-Wrzuta is a native Android video discovery and playback app. Search YouTube’s public catalogue, browse Shorts, follow channels locally and save videos. Play the included Creative Commons film or an authorized HTTPS media URL in the native player. YouTube results open in the YouTube app or browser.
+Wrzuta is a native Android video discovery and playback app. Search YouTube’s public catalogue, browse Shorts, follow channels locally and save videos. Play the included Creative Commons film or an authorized HTTPS media URL in the native player. YouTube results play inside Wrzuta using the official embedded player when YouTube permits embedding.
 
 ## Install and build
 
@@ -22,7 +22,7 @@ The repository pins Gradle 8.11.1, Android Gradle Plugin 8.9.3, Kotlin 2.1.21, C
 - The full-screen player has speed, brightness, picture-in-picture, an AMOLED black overlay and touch lock. Tap the player to reveal the controls. Use **Minimize** for the in-app mini-player. Use **PiP** or go Home while playing for system picture-in-picture on supported devices. Media3 owns playback in a MediaSessionService, including background audio and system media controls.
 - Room stores viewing history, favourites and followed channels on the device. Theme follows the system by default and can be overridden in Settings. English and Polish follow Android’s language settings, including per-app language on Android 13 and later.
 
-Use direct links only when you have permission from the provider and rights holder. The native player does not strip ads or extract YouTube playback URLs. Media supplied as an ad-free direct link can play without ads. Ads, account restrictions and playback availability for YouTube videos are managed by YouTube. YouTube’s terms restrict access through unauthorized means and interference with service features. Where upstream changes, rate limits or regional rules interrupt public catalogue retrieval, the app displays an error and offers a retry. [YouTube Terms of Service](https://www.youtube.com/t/terms)
+Use direct links only when you have permission from the provider and rights holder. The native player does not strip ads or extract YouTube playback URLs. Media supplied as an ad-free direct link can play without ads. YouTube controls ads, embedding and account restrictions. Embedded videos play in the foreground with YouTube controls. Wrzuta’s Media3 features, including background audio and AMOLED mode, apply to authorized direct media and the bundled sample. YouTube’s terms restrict access through unauthorized means and interference with service features. Where upstream changes, rate limits or regional rules interrupt public catalogue retrieval, the app displays an error and offers a retry. [YouTube Terms of Service](https://www.youtube.com/t/terms)
 
 ## License and credits
 

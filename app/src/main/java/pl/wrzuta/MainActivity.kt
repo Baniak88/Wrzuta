@@ -2,7 +2,6 @@ package pl.wrzuta
 
 import android.app.PictureInPictureParams
 import android.content.ComponentName
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Bundle
@@ -145,22 +144,6 @@ class MainActivity : ComponentActivity() {
         return true
     }
 
-    private fun openExternal(video: Video) {
-        val uri = video.url.toUri()
-        val host = uri.host.orEmpty().lowercase(java.util.Locale.ROOT)
-        if (uri.scheme != "https" || (host != "youtu.be" && host != "youtube.com" &&
-                !host.endsWith(".youtube.com"))) {
-            notice = R.string.external_unavailable
-            return
-        }
-        try {
-            startActivity(Intent(Intent.ACTION_VIEW, uri))
-            model.watched(video)
-        } catch (_: android.content.ActivityNotFoundException) {
-            notice = R.string.external_unavailable
-        }
-    }
-
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     private fun App() {
@@ -195,6 +178,13 @@ class MainActivity : ComponentActivity() {
             var channelName by rememberSaveableValue("")
             var shortLoaded by remember { mutableStateOf(false) }
             val selected by model.selection.collectAsStateWithLifecycle()
+            LaunchedEffect(selected) {
+                val video = selected
+                if (video != null && !video.direct && youtubeVideoId(video.url) != null) {
+                    controller?.pause()
+                    model.watched(video)
+                }
+            }
             val favourites by model.favourites.collectAsStateWithLifecycle(emptyList())
             val history by model.history.collectAsStateWithLifecycle(emptyList())
             val subscriptions by model.subscriptions.collectAsStateWithLifecycle(emptyList())
@@ -301,9 +291,7 @@ class MainActivity : ComponentActivity() {
                             subscriptions.any { it.url == video.channelUrl },
                             onBack = { model.selection.value = null },
                             onPlay = {
-                                if (video.direct) {
-                                    if (play(video)) fullscreen = true
-                                } else openExternal(video)
+                                if (play(video)) fullscreen = true
                             },
                             onFavourite = { model.favourite(video) },
                             onSubscribe = { model.subscribe(video, subscriptions.any { it.url == video.channelUrl }) }
@@ -473,7 +461,13 @@ private fun VideoDetails(video: Video, favourite: Boolean, subscribed: Boolean, 
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             TextButton(onBack) { Text(stringResource(R.string.back)) }
-            VideoArtwork(video, if (video.shorts) 1f else 1.78f)
+            if (video.direct) {
+                VideoArtwork(video, if (video.shorts) 1f else 1.78f)
+            } else {
+                val videoId = youtubeVideoId(video.url)
+                if (videoId != null) YouTubePlayer(videoId, video.shorts)
+                else Text(stringResource(R.string.youtube_embed_unavailable))
+            }
         }
         item {
             Text(video.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
@@ -481,7 +475,7 @@ private fun VideoDetails(video: Video, favourite: Boolean, subscribed: Boolean, 
         }
         item {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onPlay) { Text(stringResource(if (video.direct) R.string.play else R.string.open_youtube)) }
+                if (video.direct) Button(onPlay) { Text(stringResource(R.string.play)) }
                 OutlinedButton(onFavourite) { Text(stringResource(if (favourite) R.string.unfavourite else R.string.favourite)) }
                 if (video.channelUrl.isNotBlank()) OutlinedButton(onSubscribe) {
                     Text(stringResource(if (subscribed) R.string.unsubscribe else R.string.subscribe))
