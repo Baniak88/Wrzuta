@@ -1,6 +1,11 @@
 name: Live benchmark
 on:
   workflow_dispatch:
+  push:
+    branches-ignore: [main]
+    paths:
+      - app/src/test/java/pl/wrzuta/LiveBenchmark.kt
+      - .github/workflows/benchmark.yml
 permissions:
   contents: read
 jobs:
