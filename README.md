@@ -15,6 +15,14 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 The repository pins Gradle 8.11.1, Android Gradle Plugin 8.9.3, Kotlin 2.1.21, Compose BOM 2025.05.01, Media3 1.7.1, Room 2.7.2 and NewPipe Extractor v0.27.1.
 
+## What's new in 1.7
+
+- New launcher icon: a white "W" with a play mark on the Wrzuta green.
+- The home banner rotates through the first five films with sharper artwork and page dots. A solid bar appears behind the status bar when the page scrolls.
+- Settings is now a full page: theme, app language (system, Polski, English), autoplay, start screen, and the home screen layout. Each home section can be hidden or moved up and down.
+- Watching works like the YouTube app. Back or a swipe down on the video minimizes it to a mini player that keeps showing the picture, with a progress line. Tapping the mini player reopens the watch page. A swipe up on the video opens full screen, and a swipe down in full screen leaves it.
+- Card titles are no longer clipped at the left edge.
+
 ## What's new in 1.6
 
 - Faster YouTube playback: progressive files download in short range requests, which YouTube serves at full speed, and playback starts after half a second of buffer. Extraction is warmed up at launch from the cached home feed, and the first two search results are resolved in advance.
