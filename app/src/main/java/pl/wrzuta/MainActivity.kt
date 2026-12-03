@@ -1104,7 +1104,10 @@ private fun ShortsGrid(feed: Feed, onRetry: () -> Unit, onOpen: (Video) -> Unit)
                 Skeleton(Modifier.aspectRatio(9f / 16f).clip(RoundedCornerShape(18.dp)))
             }
             if (!feed.loading && !feed.failed && feed.videos.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
-                EmptyText(stringResource(R.string.no_results))
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    EmptyText(stringResource(R.string.no_results))
+                    PillAction(stringResource(R.string.retry), Icons.Filled.Refresh, onRetry)
+                }
             }
             items(feed.videos, key = Video::url) { ShortCard(it, { onOpen(it) }) }
         }

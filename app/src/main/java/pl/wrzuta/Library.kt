@@ -326,7 +326,9 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
     }
     fun refreshShorts(): kotlinx.coroutines.Job {
         shortsRequested = true
-        return load(shorts) { Catalog.search("#shorts", shorts = true) }
+        val local = java.util.Locale.getDefault().language
+        val queries = listOfNotNull("#shorts", if (local == "pl") "#shorts polska" else null, "shorts", "#short")
+        return load(shorts) { Catalog.shorts(queries) }
     }
 
     fun searchFor(text: String) {

@@ -117,11 +117,37 @@ internal object Catalog {
     }
 
     fun search(query: String, shorts: Boolean = false): List<Video> {
-        val first = searchPage(query)
-        val items = first.videos
-        if (!shorts) return items
-        val found = items.filter(Video::shorts)
-        return if (found.isNotEmpty() || first.next == null) found else first.next.invoke().videos.filter(Video::shorts)
+        if (!shorts) return searchPage(query).videos
+        return shorts(listOf(query))
+    }
+
+    /**
+     * Shorts from several searches. YouTube no longer marks every short in search results, so short
+     * vertical-length uploads (up to 3 minutes) count too. Stops once enough are collected.
+     */
+    fun shorts(queries: List<String>, wanted: Int = 24): List<Video> {
+        val found = LinkedHashMap<String, Video>()
+        var lastError: Exception? = null
+        for (query in queries) {
+            var page: ResultPage? = try {
+                searchPage(query)
+            } catch (error: InterruptedException) {
+                throw error
+            } catch (error: Exception) {
+                lastError = error
+                null
+            }
+            var pages = 0
+            while (page != null && pages < 3 && found.size < wanted) {
+                page.videos.filter { it.shorts || it.duration in 1..180 }
+                    .forEach { found.putIfAbsent(it.url, it.copy(shorts = true)) }
+                pages++
+                page = if (found.size < wanted) runCatching { page.next?.invoke() }.getOrNull() else null
+            }
+            if (found.size >= wanted) break
+        }
+        if (found.isEmpty() && lastError != null) throw lastError
+        return found.values.toList()
     }
 
     /** Search returning a page with a continuation, so the UI can scroll endlessly like YouTube. */
