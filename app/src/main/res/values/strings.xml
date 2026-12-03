@@ -56,4 +56,9 @@
     <string name="background_audio">Background audio</string>
     <string name="fullscreen">Full screen</string>
     <string name="youtube_video">YouTube video</string>
+    <string name="playback_settings">Playback options</string>
+    <string name="audio_track">Audio track</string>
+    <string name="share">Share</string>
+    <string name="all_results">All</string>
+    <string name="videos_only">Videos</string>
 </resources>

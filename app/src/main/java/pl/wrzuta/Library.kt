@@ -80,6 +80,8 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
     val uploads = MutableStateFlow(Feed())
     val selection = MutableStateFlow<Video?>(null)
     val query = MutableStateFlow("")
+    private val searchResults = RecentResults<String, List<Video>>(24, 300_000)
+    val recentSearches = MutableStateFlow<List<String>>(emptyList())
     private var searchJob: kotlinx.coroutines.Job? = null
     private var uploadsJob: kotlinx.coroutines.Job? = null
 
@@ -96,9 +98,20 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
     fun searchFor(text: String) {
         val term = text.trim()
         if (term.isEmpty()) return
+        if (query.value == term && search.value.loading) return
+        val key = term.lowercase(java.util.Locale.ROOT)
         query.value = term
+        val recent = recentSearches.value.filterNot { it.equals(term, ignoreCase = true) }
+        recentSearches.value = (listOf(term) + recent).take(6)
         searchJob?.cancel()
-        searchJob = load(search) { Catalog.search(term) }
+        val cached = searchResults.get(key)
+        if (cached != null) {
+            search.value = Feed(cached)
+            return
+        }
+        searchJob = load(search) {
+            Catalog.search(term).also { searchResults.put(key, it) }
+        }
     }
 
     fun openChannel(url: String) {

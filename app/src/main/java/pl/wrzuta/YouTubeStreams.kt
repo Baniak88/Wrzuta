@@ -37,37 +37,53 @@ internal data class PlaybackSource(
     val captions: List<StreamCaption> = emptyList()
 )
 
+private val recentStreams = RecentResults<String, PlaybackSource>(12, 90_000)
+
 internal fun youtubeStreams(url: String, attempt: Int = 0): PlaybackSource {
     val id = youtubeVideoId(url) ?: error("Invalid YouTube video")
-    // Initialize NewPipe and the shared downloader before obtaining StreamInfo.
-    val info = Catalog.streamInfo("https://www.youtube.com/watch?v=$id")
-    val captions = info.subtitles.mapNotNull { track ->
+    if (attempt == 0) recentStreams.get(id)?.let { return it }
+
+    // Only request the fields needed to start playback.
+    val extractor = Catalog.streamExtractor("https://www.youtube.com/watch?v=$id")
+    val captions = optional { extractor.getSubtitles(MediaFormat.VTT) }.orEmpty().mapNotNull { track ->
         val captionUrl = track.httpsUrl() ?: return@mapNotNull null
-        if (track.format != MediaFormat.VTT) return@mapNotNull null
         StreamCaption(captionUrl, track.languageTag)
     }
-    val audio = info.audioStreams
+    val hls = optional { extractor.hlsUrl }?.takeIf { it.startsWith("https://") }
+    val dash = optional { extractor.dashMpdUrl }?.takeIf { it.startsWith("https://") }
+    val adaptive = listOfNotNull(
+        hls?.let { PlaybackSource(it, MediaKind.HLS, captions = captions) },
+        dash?.let { PlaybackSource(it, MediaKind.DASH, captions = captions) }
+    )
+    if (attempt == 0 && adaptive.isNotEmpty()) {
+        return adaptive.first().also { recentStreams.put(id, it) }
+    }
+
+    val audio = optional { extractor.audioStreams }.orEmpty()
         .filter { it.format == MediaFormat.M4A && it.progressiveUrl() != null }
         .maxWithOrNull(compareBy({ it.audioTrackType == AudioTrackType.ORIGINAL }, { it.averageBitrate }))
         ?.progressiveUrl()
-    val pairedVideo = info.videoOnlyStreams
+    val pairedVideo = optional { extractor.videoOnlyStreams }.orEmpty()
         .filter { it.format == MediaFormat.MPEG_4 && it.height in 1..1080 && it.progressiveUrl() != null }
         .maxByOrNull { it.height }
         ?.progressiveUrl()
-    val muxedVideo = info.videoStreams
+    val muxedVideo = optional { extractor.videoStreams }.orEmpty()
         .filter { it.format == MediaFormat.MPEG_4 && it.progressiveUrl() != null }
         .maxByOrNull { it.height }
         ?.progressiveUrl()
-
-    val hls = info.hlsUrl?.takeIf { it.startsWith("https://") }
-    val dash = info.dashMpdUrl?.takeIf { it.startsWith("https://") }
-    val variants = listOfNotNull(
-        hls?.let { PlaybackSource(it, MediaKind.HLS, captions = captions) },
-        dash?.let { PlaybackSource(it, MediaKind.DASH, captions = captions) },
-        pairedVideo?.let { video -> audio?.let { PlaybackSource(video, audioUrl = it, captions = captions) } },
-        muxedVideo?.let { PlaybackSource(it, captions = captions) }
+    val variants = adaptive + listOfNotNull(
+        muxedVideo?.let { PlaybackSource(it, captions = captions) },
+        pairedVideo?.let { video -> audio?.let { PlaybackSource(video, audioUrl = it, captions = captions) } }
     )
-    return chooseVariant(variants, attempt)
+    return chooseVariant(variants, attempt).also { recentStreams.put(id, it) }
+}
+
+private inline fun <T> optional(value: () -> T): T? = try {
+    value()
+} catch (error: InterruptedException) {
+    throw error
+} catch (_: Exception) {
+    null
 }
 
 internal fun chooseVariant(variants: List<PlaybackSource>, attempt: Int): PlaybackSource {

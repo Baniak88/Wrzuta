@@ -128,8 +128,9 @@ internal fun FullPlayer(player: Player, playback: Playback, pip: Boolean, window
                         TextButton(onPip, colors = whiteButtons()) { Text(stringResource(R.string.pip)) }
                     }
                     Row(Modifier.horizontalScroll(rememberScrollState())) {
-                        listOf(R.string.quality, R.string.captions, R.string.speed, R.string.brightness).forEach { label ->
-                            TextButton({ menu = label }, colors = whiteButtons()) { Text(stringResource(label)) }
+                        PlaybackSettingsButton(player, playback, colors = whiteButtons())
+                        TextButton({ menu = R.string.brightness }, colors = whiteButtons()) {
+                            Text(stringResource(R.string.brightness))
                         }
                         TextButton({ blackout = true }, colors = whiteButtons()) { Text(stringResource(R.string.amoled)) }
                         TextButton({ locked = true }, colors = whiteButtons()) { Text(stringResource(R.string.touch_lock)) }
@@ -147,28 +148,69 @@ internal fun FullPlayer(player: Player, playback: Playback, pip: Boolean, window
             }
         }
     }
-    if (!pip && menu != 0) AlertDialog(
+    if (!pip && menu == R.string.brightness) AlertDialog(
         onDismissRequest = { menu = 0 },
         title = { Text(stringResource(menu)) },
         text = {
-            when (menu) {
-                R.string.brightness -> Slider(brightness, {
-                    brightness = it
-                    brightnessChanged = true
-                }, valueRange = .05f..1f)
-                R.string.speed -> Column {
-                    listOf(.5f, .75f, 1f, 1.25f, 1.5f, 2f).forEach { rate ->
-                        TextButton({ player.setPlaybackSpeed(rate); menu = 0 }) {
+            Slider(brightness, {
+                brightness = it
+                brightnessChanged = true
+            }, valueRange = .05f..1f)
+        },
+        confirmButton = { TextButton({ menu = 0 }) { Text(stringResource(R.string.close)) } }
+    )
+}
+
+@Composable
+internal fun PlaybackSettingsButton(
+    player: Player,
+    playback: Playback = rememberPlayback(player),
+    colors: ButtonColors = ButtonDefaults.textButtonColors()
+) {
+    var expanded by remember { mutableStateOf(false) }
+    var selected by remember { mutableIntStateOf(0) }
+    val resolution = playback.tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }
+        ?.let { group -> (0 until group.length).firstOrNull(group::isTrackSelected)?.let(group::getTrackFormat) }
+        ?.height?.takeIf { it > 0 }
+    Box {
+        TextButton({ expanded = true }, colors = colors) { Text(stringResource(R.string.playback_settings)) }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            listOf(R.string.quality, R.string.captions, R.string.speed, R.string.audio_track).forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(stringResource(option)) },
+                    trailingIcon = {
+                        when (option) {
+                            R.string.quality -> resolution?.let { Text("${it}p") }
+                            R.string.speed -> Text("${playback.speed}×")
+                        }
+                    },
+                    onClick = { expanded = false; selected = option }
+                )
+            }
+        }
+    }
+    if (selected != 0) AlertDialog(
+        onDismissRequest = { selected = 0 },
+        title = { Text(stringResource(selected)) },
+        text = {
+            if (selected == R.string.speed) {
+                Column {
+                    listOf(.25f, .5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { rate ->
+                        TextButton({ player.setPlaybackSpeed(rate); selected = 0 }) {
                             Text(if (playback.speed == rate) "✓ ${rate}×" else "${rate}×")
                         }
                     }
                 }
-                R.string.quality, R.string.captions -> TrackChoices(
-                    player, playback.tracks, if (menu == R.string.quality) C.TRACK_TYPE_VIDEO else C.TRACK_TYPE_TEXT
-                ) { menu = 0 }
+            } else {
+                val type = when (selected) {
+                    R.string.quality -> C.TRACK_TYPE_VIDEO
+                    R.string.captions -> C.TRACK_TYPE_TEXT
+                    else -> C.TRACK_TYPE_AUDIO
+                }
+                TrackChoices(player, playback.tracks, type) { selected = 0 }
             }
         },
-        confirmButton = { TextButton({ menu = 0 }) { Text(stringResource(R.string.close)) } }
+        confirmButton = { TextButton({ selected = 0 }) { Text(stringResource(R.string.close)) } }
     )
 }
 
@@ -192,13 +234,13 @@ private fun TrackChoices(player: Player, tracks: Tracks, type: Int, done: () -> 
     androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 360.dp)) {
         item { TextButton({ setTrack(false) }) { Text(stringResource(R.string.automatic)) } }
         if (text) item { TextButton({ setTrack(true) }) { Text(stringResource(R.string.off)) } }
-        if (choices.size <= 1 && !text || choices.isEmpty()) item {
+        if (choices.isEmpty() || (choices.size == 1 && !text)) item {
             Text(stringResource(R.string.no_other_tracks))
         }
         items(choices.size) { position ->
             val (group, index) = choices[position]
             val format = group.getTrackFormat(index)
-            val label = if (text) format.label ?: format.language
+            val label = if (type != C.TRACK_TYPE_VIDEO) format.label ?: format.language
             else listOfNotNull(
                 format.height.takeIf { it > 0 }?.let { "${it}p" },
                 format.bitrate.takeIf { it > 0 }?.let { "${it / 1000} kbps" }

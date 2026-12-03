@@ -56,4 +56,9 @@
     <string name="background_audio">Dźwięk w tle</string>
     <string name="fullscreen">Pełny ekran</string>
     <string name="youtube_video">Film z YouTube</string>
+    <string name="playback_settings">Opcje odtwarzania</string>
+    <string name="audio_track">Ścieżka audio</string>
+    <string name="share">Udostępnij</string>
+    <string name="all_results">Wszystkie</string>
+    <string name="videos_only">Filmy</string>
 </resources>

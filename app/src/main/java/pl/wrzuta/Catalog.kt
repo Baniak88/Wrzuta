@@ -94,7 +94,7 @@ internal object Catalog {
         })
     }
 
-    fun streamInfo(url: String) = org.schabi.newpipe.extractor.stream.StreamInfo.getInfo(service, url)
+    fun streamExtractor(url: String) = service.getStreamExtractor(url).apply { fetchPage() }
 
     fun home(): List<Video> {
         val extractor = service.kioskList.defaultKioskExtractor
@@ -129,7 +129,7 @@ internal object Catalog {
         title = name,
         channel = uploaderName.orEmpty(),
         channelUrl = uploaderUrl.orEmpty(),
-        image = thumbnails.lastOrNull()?.url.orEmpty(),
+        image = thumbnails.firstOrNull { it.width >= 320 }?.url ?: thumbnails.lastOrNull()?.url.orEmpty(),
         duration = duration,
         description = shortDescription.orEmpty(),
         shorts = isShortFormContent

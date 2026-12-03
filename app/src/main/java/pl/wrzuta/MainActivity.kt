@@ -4,6 +4,7 @@ package pl.wrzuta
 
 import android.app.PictureInPictureParams
 import android.content.ComponentName
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Bundle
@@ -348,6 +349,12 @@ class MainActivity : ComponentActivity() {
                             onRetry = retryPlayback,
                             onFullscreen = { fullscreen = true },
                             onBackground = ::playInBackground,
+                            onShare = {
+                                startActivity(Intent.createChooser(
+                                    Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, video.url),
+                                    null
+                                ))
+                            },
                             onFavourite = { model.favourite(video) },
                             onSubscribe = { model.subscribe(video, subscriptions.any { it.url == video.channelUrl }) }
                         )
@@ -366,7 +373,9 @@ class MainActivity : ComponentActivity() {
                             Tab.SEARCH -> {
                                 val feed by model.search.collectAsStateWithLifecycle()
                                 val submittedQuery by model.query.collectAsStateWithLifecycle()
+                                val recent by model.recentSearches.collectAsStateWithLifecycle()
                                 var searchText by rememberSaveableValue(submittedQuery)
+                                var filter by rememberSaveableValue(0)
                                 val keyboard = LocalSoftwareKeyboardController.current
                                 val submit = { keyboard?.hide(); model.searchFor(searchText); Unit }
                                 OutlinedTextField(
@@ -377,8 +386,40 @@ class MainActivity : ComponentActivity() {
                                     keyboardActions = KeyboardActions(onSearch = { submit() }),
                                     trailingIcon = { TextButton(submit) { Text(stringResource(R.string.search)) } }
                                 )
+                                if (recent.isNotEmpty() && (searchText.isBlank() || submittedQuery.isBlank())) {
+                                    Row(
+                                        Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        recent.forEach { term ->
+                                            SuggestionChip(
+                                                onClick = { searchText = term; keyboard?.hide(); model.searchFor(term) },
+                                                label = { Text(term, maxLines = 1) }
+                                            )
+                                        }
+                                    }
+                                }
+                                if (feed.videos.isNotEmpty()) {
+                                    Row(
+                                        Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        listOf(R.string.all_results, R.string.videos_only, R.string.shorts).forEachIndexed { index, label ->
+                                            FilterChip(
+                                                selected = filter == index,
+                                                onClick = { filter = index },
+                                                label = { Text(stringResource(label)) }
+                                            )
+                                        }
+                                    }
+                                }
+                                val shown = when (filter) {
+                                    1 -> feed.copy(videos = feed.videos.filterNot(Video::shorts))
+                                    2 -> feed.copy(videos = feed.videos.filter(Video::shorts))
+                                    else -> feed
+                                }
                                 FeedList(
-                                    feed,
+                                    shown,
                                     if (submittedQuery.isBlank()) R.string.search_empty else R.string.no_results,
                                     { model.searchFor(searchText) }
                                 ) { model.selection.value = it }
@@ -529,6 +570,7 @@ private fun VideoDetails(
     onRetry: () -> Unit,
     onFullscreen: () -> Unit,
     onBackground: () -> Unit,
+    onShare: () -> Unit,
     onFavourite: () -> Unit,
     onSubscribe: () -> Unit
 ) {
@@ -568,11 +610,13 @@ private fun VideoDetails(
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onFullscreen) { Text(stringResource(R.string.fullscreen)) }
                 FilledTonalButton(onBackground) { Text(stringResource(R.string.background_audio)) }
+                PlaybackSettingsButton(player)
             }
         }
         item {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onFavourite) { Text(stringResource(if (favourite) R.string.unfavourite else R.string.favourite)) }
+                OutlinedButton(onShare) { Text(stringResource(R.string.share)) }
                 if (video.channelUrl.isNotBlank()) OutlinedButton(onSubscribe) {
                     Text(stringResource(if (subscribed) R.string.unsubscribe else R.string.subscribe))
                 }

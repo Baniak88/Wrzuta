@@ -11,6 +11,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 
@@ -25,6 +26,11 @@ class PlaybackService : MediaSessionService() {
             .build()
         val sources = DefaultMediaSourceFactory(this)
         val player = ExoPlayer.Builder(this)
+            .setLoadControl(DefaultLoadControl.Builder()
+                .setBufferDurationsMs(30_000, 50_000, 900, 2_500)
+                .build())
+            .setSeekBackIncrementMs(10_000)
+            .setSeekForwardIncrementMs(10_000)
             .setMediaSourceFactory(object : MediaSource.Factory by sources {
                 override fun createMediaSource(mediaItem: MediaItem): MediaSource {
                     val video = sources.createMediaSource(mediaItem)
