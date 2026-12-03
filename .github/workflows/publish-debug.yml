@@ -1,0 +1,33 @@
+name: Publish Wrzuta debug APK
+on:
+  push:
+    branches: [publish-v1.0-debug]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 47170506499
+          github-token: ${{ github.token }}
+          name: Wrzuta-debug
+          path: apk
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 47170506499
+          github-token: ${{ github.token }}
+          name: Wrzuta-source
+          path: source
+      - name: Publish the verified build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mv apk/app-debug.apk Wrzuta-debug.apk
+          tar -czf Wrzuta-corresponding-source.tar.gz -C source .
+          gh release upload v1.0-debug Wrzuta-debug.apk Wrzuta-corresponding-source.tar.gz --clobber
+          gh release edit v1.0-debug --draft=false
+          gh release view v1.0-debug --json url,isDraft,assets
