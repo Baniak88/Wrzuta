@@ -4,7 +4,7 @@ Wrzuta is a native Android video discovery and playback app. Search YouTube’s 
 
 ## Install and build
 
-Download `Wrzuta-debug.apk` from [GitHub Releases](https://github.com/Baniak88/Wrzuta/releases) and open it on an Android 8.0 or newer device. Android may ask you to allow the app you used to open the APK to install it. This APK is debug-signed.
+Download `Wrzuta-<version>.apk` (for example `Wrzuta-1.7.apk`) from [GitHub Releases](https://github.com/Baniak88/Wrzuta/releases) and open it on an Android 8.0 or newer device. Android may ask you to allow the app you used to open the APK to install it. This APK is debug-signed.
 
 Install JDK 17 or 21, Android SDK Platform 35 and Build Tools 35.0.0. Set `ANDROID_HOME` or put `sdk.dir` in an untracked `local.properties` file. Then run:
 

@@ -2,7 +2,7 @@ name: Android
 on:
   push:
     branches: [main]
-    tags: ["v*-debug"]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -77,12 +77,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          mv apk/app-debug.apk Wrzuta-debug.apk
+          VERSION="${GITHUB_REF_NAME#v}"
+          VERSION="${VERSION%-debug}"
+          mv apk/app-debug.apk "Wrzuta-$VERSION.apk"
           tar -czf Wrzuta-corresponding-source.tar.gz -C source .
           if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release create "$GITHUB_REF_NAME" --verify-tag --draft --prerelease \
-              --title "Wrzuta ${GITHUB_REF_NAME#v}" \
+              --title "Wrzuta $VERSION" \
               --notes "Podpisany plik testowy APK na Androida 8.0 lub nowszego. Kod i licencje są w dołączonym archiwum źródeł."
           fi
-          gh release upload "$GITHUB_REF_NAME" Wrzuta-debug.apk Wrzuta-corresponding-source.tar.gz --clobber
+          gh release upload "$GITHUB_REF_NAME" "Wrzuta-$VERSION.apk" Wrzuta-corresponding-source.tar.gz --clobber
           gh release edit "$GITHUB_REF_NAME" --draft=false
