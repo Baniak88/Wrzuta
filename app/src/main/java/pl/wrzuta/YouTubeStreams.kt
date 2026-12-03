@@ -41,7 +41,7 @@ internal data class PlaybackSource(
 )
 
 /** Extra metadata shown under the player, read from the same request that resolves the stream. */
-internal data class VideoDetailsInfo(
+data class VideoDetailsInfo(
     val views: Long = -1,
     val likes: Long = -1,
     val uploaded: String = "",
@@ -111,7 +111,7 @@ internal fun youtubeStreams(url: String, attempt: Int = 0): PlaybackSource {
 
 private fun details(extractor: StreamExtractor): VideoDetailsInfo {
     val description = optional { extractor.description }?.let { text ->
-        if (text.type == org.schabi.newpipe.extractor.stream.Description.HTML) {
+        if (Regex("</?(a|br|b|i|p|span)\\b", RegexOption.IGNORE_CASE).containsMatchIn(text.content)) {
             androidx.core.text.HtmlCompat.fromHtml(text.content, androidx.core.text.HtmlCompat.FROM_HTML_MODE_LEGACY).toString()
         } else text.content
     }.orEmpty().trim()
