@@ -1,0 +1,137 @@
+package pl.wrzuta
+
+import androidx.room.Entity
+import androidx.room.PrimaryKey
+import okhttp3.OkHttpClient
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.schabi.newpipe.extractor.NewPipe
+import org.schabi.newpipe.extractor.ServiceList
+import org.schabi.newpipe.extractor.downloader.Downloader
+import org.schabi.newpipe.extractor.downloader.Request
+import org.schabi.newpipe.extractor.downloader.Response
+import org.schabi.newpipe.extractor.stream.StreamInfoItem
+import java.net.URI
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+
+@Entity(tableName = "videos")
+data class Video(
+    @PrimaryKey val url: String,
+    val title: String,
+    val channel: String = "",
+    val channelUrl: String = "",
+    val image: String = "",
+    val duration: Long = 0,
+    val description: String = "",
+    val shorts: Boolean = false,
+    val direct: Boolean = false,
+    val captionUrl: String = "",
+    val favourite: Boolean = false,
+    val watchedAt: Long = 0
+)
+
+@Entity(tableName = "subscriptions")
+data class Subscription(@PrimaryKey val url: String, val name: String)
+
+internal enum class MediaKind { PROGRESSIVE, HLS, DASH }
+
+internal fun mediaKind(url: String): MediaKind? {
+    val uri = runCatching { URI(url) }.getOrNull() ?: return null
+    if (uri.scheme != "https" || uri.host.isNullOrBlank() ||
+        uri.rawUserInfo != null
+    ) return null
+    return when (uri.path.orEmpty().substringAfterLast('.').lowercase(Locale.ROOT)) {
+        "mp4", "m4v", "webm", "mkv", "mp3", "m4a", "aac", "ogg", "opus", "wav", "flac" ->
+            MediaKind.PROGRESSIVE
+        "m3u8" -> MediaKind.HLS
+        "mpd" -> MediaKind.DASH
+        else -> null
+    }
+}
+
+internal fun durationLabel(seconds: Long): String {
+    if (seconds <= 0) return ""
+    val minutes = seconds / 60
+    val remainder = seconds % 60
+    return if (minutes >= 60) {
+        "%d:%02d:%02d".format(Locale.ROOT, minutes / 60, minutes % 60, remainder)
+    } else {
+        "%d:%02d".format(Locale.ROOT, minutes, remainder)
+    }
+}
+
+internal object Catalog {
+    val sample = Video(
+        url = "https://media.w3.org/2010/05/bunny/trailer.mp4",
+        title = "Big Buck Bunny • Trailer",
+        channel = "Blender Foundation",
+        duration = 33,
+        description = "© Blender Foundation • CC BY 3.0 • peach.blender.org",
+        direct = true
+    )
+
+    private val service = ServiceList.YouTube
+
+    init {
+        NewPipe.init(object : Downloader() {
+            private val client = OkHttpClient.Builder().callTimeout(18, TimeUnit.SECONDS).build()
+
+            override fun execute(request: Request): Response {
+                val method = request.httpMethod()
+                val body = request.dataToSend()?.toRequestBody()
+                    ?: if (method in listOf("POST", "PUT", "PATCH")) byteArrayOf().toRequestBody() else null
+                val outgoing = okhttp3.Request.Builder().url(request.url()).method(method, body)
+                request.headers().forEach { (name, values) ->
+                    values.forEach { outgoing.addHeader(name, it) }
+                }
+                client.newCall(outgoing.build()).execute().use { response ->
+                    return Response(
+                        response.code, response.message, response.headers.toMultimap(),
+                        response.body?.string().orEmpty(), response.request.url.toString()
+                    )
+                }
+            }
+        })
+    }
+
+    fun streamExtractor(url: String) = service.getStreamExtractor(url).apply { fetchPage() }
+
+    fun home(): List<Video> {
+        val extractor = service.kioskList.defaultKioskExtractor
+        extractor.fetchPage()
+        return extractor.initialPage.items.filterIsInstance<StreamInfoItem>().map { it.video() }
+    }
+
+    fun search(query: String, shorts: Boolean = false): List<Video> {
+        val extractor = service.getSearchExtractor(query)
+        extractor.fetchPage()
+        val page = extractor.initialPage
+        val items = page.items.filterIsInstance<StreamInfoItem>().map { it.video() }
+        if (!shorts) return items
+        val first = items.filter(Video::shorts)
+        return if (first.isNotEmpty() || page.nextPage == null) first else {
+            extractor.getPage(page.nextPage).items.filterIsInstance<StreamInfoItem>()
+                .map { it.video() }.filter(Video::shorts)
+        }
+    }
+
+    fun uploads(url: String): List<Video> {
+        val channel = service.getChannelExtractor(url)
+        channel.fetchPage()
+        val videos = channel.tabs.firstOrNull { "videos" in it.contentFilters } ?: return emptyList()
+        val extractor = service.getChannelTabExtractor(videos)
+        extractor.fetchPage()
+        return extractor.initialPage.items.filterIsInstance<StreamInfoItem>().map { it.video() }
+    }
+
+    private fun StreamInfoItem.video() = Video(
+        url = url,
+        title = name,
+        channel = uploaderName.orEmpty(),
+        channelUrl = uploaderUrl.orEmpty(),
+        image = thumbnails.firstOrNull { it.width >= 320 }?.url ?: thumbnails.lastOrNull()?.url.orEmpty(),
+        duration = duration,
+        description = shortDescription.orEmpty(),
+        shorts = isShortFormContent
+    )
+}

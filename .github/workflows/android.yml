@@ -1,0 +1,88 @@
+name: Android
+on:
+  push:
+    branches: [main]
+    tags: ["v*-debug"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - name: Lint, test and build
+        run: ./gradlew --no-daemon lintDebug testDebugUnitTest assembleDebug
+      - name: Package corresponding source
+        run: |
+          mkdir -p source
+          git archive --format=tar.gz --prefix=Wrzuta/ -o source/wrzuta.tar.gz HEAD
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/TeamNewPipe/NewPipeExtractor/archive/refs/tags/v0.27.1.tar.gz \
+            --output source/newpipe-extractor-v0.27.1.tar.gz
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/TeamNewPipe/nanojson/archive/e9d656ddb49a412a5a0a5d5ef20ca7ef09549996.tar.gz \
+            --output source/nanojson.tar.gz
+          curl --fail --silent --show-error --location --retry 3 \
+            https://repo.maven.apache.org/maven2/org/mozilla/rhino/1.8.1/rhino-1.8.1-sources.jar \
+            --output source/rhino-1.8.1-sources.jar
+          curl --fail --silent --show-error --location --retry 3 \
+            https://repo.maven.apache.org/maven2/org/mozilla/rhino-engine/1.8.1/rhino-engine-1.8.1-sources.jar \
+            --output source/rhino-engine-1.8.1-sources.jar
+      - name: Upload corresponding source
+        uses: actions/upload-artifact@v4
+        with:
+          name: Wrzuta-source
+          path: source/
+          if-no-files-found: error
+      - name: Upload installable debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Wrzuta-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+      - name: Upload verification reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-reports
+          path: app/build/reports/
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: apk
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Wrzuta-debug
+          path: apk
+      - uses: actions/download-artifact@v4
+        with:
+          name: Wrzuta-source
+          path: source
+      - name: Publish APK and source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mv apk/app-debug.apk Wrzuta-debug.apk
+          tar -czf Wrzuta-corresponding-source.tar.gz -C source .
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --verify-tag --draft --prerelease \
+              --title "Wrzuta ${GITHUB_REF_NAME#v}" \
+              --notes "Podpisany plik testowy APK na Androida 8.0 lub nowszego. Kod i licencje są w dołączonym archiwum źródeł."
+          fi
+          gh release upload "$GITHUB_REF_NAME" Wrzuta-debug.apk Wrzuta-corresponding-source.tar.gz --clobber
+          gh release edit "$GITHUB_REF_NAME" --draft=false
