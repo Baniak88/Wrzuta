@@ -37,7 +37,10 @@ internal data class PlaybackSource(
     val kind: MediaKind = MediaKind.PROGRESSIVE,
     val audioUrl: String? = null,
     val captions: List<StreamCaption> = emptyList(),
-    val details: VideoDetailsInfo = VideoDetailsInfo()
+    val details: VideoDetailsInfo = VideoDetailsInfo(),
+    val label: String = "",
+    /** Selectable progressive qualities; adaptive (HLS/DASH) sources switch tracks in the player instead. */
+    val qualities: List<PlaybackSource> = emptyList()
 )
 
 /** Extra metadata shown under the player, read from the same request that resolves the stream. */
@@ -53,18 +56,24 @@ data class VideoDetailsInfo(
 
 // Stream URLs stay valid for hours; keeping them a few minutes makes reopening and autoplay instant.
 private val recentStreams = RecentResults<String, PlaybackSource>(24, 15 * 60_000L)
+private val prefetchSlots = java.util.concurrent.Semaphore(2)
 private val inFlight = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
 /** Resolve a video ahead of time (e.g. the next autoplay item) so that it starts without waiting. */
 internal fun prefetchStream(url: String) {
     val id = youtubeVideoId(url) ?: return
     if (recentStreams.get(id) != null || !inFlight.add(id)) return
+    if (!prefetchSlots.tryAcquire()) {
+        inFlight.remove(id)
+        return
+    }
     try {
         youtubeStreams(url)
     } catch (error: InterruptedException) {
         throw error
     } catch (_: Exception) {
     } finally {
+        prefetchSlots.release()
         inFlight.remove(id)
     }
 }
@@ -94,18 +103,23 @@ internal fun youtubeStreams(url: String, attempt: Int = 0): PlaybackSource {
         .filter { it.format == MediaFormat.M4A && it.progressiveUrl() != null }
         .maxWithOrNull(compareBy({ it.audioTrackType == AudioTrackType.ORIGINAL }, { it.averageBitrate }))
         ?.progressiveUrl()
-    val pairedVideo = optional { extractor.videoOnlyStreams }.orEmpty()
+    val paired = if (audio == null) emptyList() else optional { extractor.videoOnlyStreams }.orEmpty()
         .filter { it.format == MediaFormat.MPEG_4 && it.height in 1..1080 && it.progressiveUrl() != null }
-        .maxByOrNull { it.height }
-        ?.progressiveUrl()
-    val muxedVideo = optional { extractor.videoStreams }.orEmpty()
+        .groupBy { it.height }.map { (_, streams) -> streams.maxBy { it.fps } }
+        .sortedByDescending { it.height }
+        .map { PlaybackSource(it.progressiveUrl()!!, audioUrl = audio, captions = captions, details = info,
+            label = "${it.height}p" + if (it.fps > 30) it.fps.toString() else "") }
+    val muxed = optional { extractor.videoStreams }.orEmpty()
         .filter { it.format == MediaFormat.MPEG_4 && it.progressiveUrl() != null }
         .maxByOrNull { it.height }
-        ?.progressiveUrl()
-    val variants = adaptive + listOfNotNull(
-        muxedVideo?.let { PlaybackSource(it, captions = captions, details = info) },
-        pairedVideo?.let { video -> audio?.let { PlaybackSource(video, audioUrl = it, captions = captions, details = info) } }
-    )
+        ?.let { PlaybackSource(it.progressiveUrl()!!, captions = captions, details = info, label = "${it.height}p") }
+    val options = (paired + listOfNotNull(muxed?.takeIf { m -> paired.none { it.label == m.label } }))
+        .sortedByDescending { it.label.substringBefore('p').toIntOrNull() ?: 0 }
+    // Start like YouTube on a phone: 720p when available, otherwise the best lower quality.
+    val preferred = paired.firstOrNull { (it.label.substringBefore('p').toIntOrNull() ?: 0) <= 720 } ?: muxed
+    val progressive = listOfNotNull(preferred, muxed?.takeIf { it !== preferred }) +
+        options.filter { it !== preferred && it !== muxed }
+    val variants = adaptive + progressive.map { it.copy(qualities = options) }
     return chooseVariant(variants, attempt).also { recentStreams.put(id, it) }
 }
 

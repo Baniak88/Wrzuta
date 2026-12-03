@@ -11,17 +11,13 @@ android {
         applicationId = "pl.wrzuta"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.5"
+        versionCode = 7
+        versionName = "1.6"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
         isCoreLibraryDesugaringEnabled = true
-    }
-    testOptions.unitTests.all { test ->
-        test.testLogging.showStandardStreams = project.hasProperty("live")
-        if (!project.hasProperty("live")) test.exclude("**/LiveBenchmark*")
     }
     packaging.resources.excludes += setOf("META-INF/DEPENDENCIES", "META-INF/INDEX.LIST")
 }

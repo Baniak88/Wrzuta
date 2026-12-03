@@ -5,6 +5,11 @@ package pl.wrzuta
 import android.view.ViewGroup
 import android.view.Window
 import androidx.activity.compose.BackHandler
+import android.annotation.SuppressLint
+import android.content.Context
+import android.media.AudioManager
+import android.view.GestureDetector
+import android.view.MotionEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -17,6 +22,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.media3.ui.AspectRatioFrameLayout
+import kotlinx.coroutines.delay
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.C
 import androidx.media3.common.Player
@@ -32,7 +49,8 @@ internal data class Playback(
     val error: Boolean = false,
     val tracks: Tracks = Tracks.EMPTY,
     val speed: Float = 1f,
-    val ended: Boolean = false
+    val ended: Boolean = false,
+    val portrait: Boolean = false
 )
 
 @Composable
@@ -45,7 +63,8 @@ internal fun rememberPlayback(player: Player?): Playback {
         error = player.playerError != null,
         tracks = player.currentTracks,
         speed = player.playbackParameters.speed,
-        ended = player.playbackState == Player.STATE_ENDED
+        ended = player.playbackState == Player.STATE_ENDED,
+        portrait = player.videoSize.height > player.videoSize.width
     )
     var playback by remember(player) { mutableStateOf(current()) }
     DisposableEffect(player) {
@@ -61,16 +80,49 @@ internal fun rememberPlayback(player: Player?): Playback {
     return playback
 }
 
+/** Quality choices for progressive YouTube sources; empty when the player picks adaptive tracks itself. */
+internal class QualityChoice(val labels: List<String>, val selected: Int, val onSelect: (Int) -> Unit)
+
+@SuppressLint("ClickableViewAccessibility")
 @Composable
-internal fun FullPlayer(player: Player, playback: Playback, pip: Boolean, window: Window,
-                        onClose: () -> Unit, onPip: () -> Unit, onBackground: () -> Unit, onRetry: () -> Unit) {
+internal fun FullPlayer(
+    player: Player,
+    playback: Playback,
+    pip: Boolean,
+    window: Window,
+    quality: QualityChoice?,
+    onNext: (() -> Unit)?,
+    onClose: () -> Unit,
+    onPip: () -> Unit,
+    onBackground: () -> Unit,
+    onRetry: () -> Unit
+) {
     var controls by remember { mutableStateOf(true) }
     var locked by remember { mutableStateOf(false) }
     var blackout by remember { mutableStateOf(false) }
-    var brightness by remember { mutableFloatStateOf(.5f) }
+    var zoom by remember { mutableStateOf(false) }
+    var brightness by remember { mutableFloatStateOf(window.attributes.screenBrightness.takeIf { it >= 0 } ?: .5f) }
     var brightnessChanged by remember { mutableStateOf(false) }
-    var menu by remember { mutableIntStateOf(0) }
+    var menu by remember { mutableStateOf(false) }
+    var dialog by remember { mutableIntStateOf(0) }
+    var hint by remember { mutableStateOf("") }
+    var hintVersion by remember { mutableIntStateOf(0) }
     val protected = (locked || blackout) && !pip
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val audio = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+    val seekLabel = stringResource(R.string.seek_seconds)
+    val brightnessLabel = stringResource(R.string.brightness)
+    val volumeLabel = stringResource(R.string.volume)
+    fun showHint(text: String) {
+        hint = text
+        hintVersion++
+    }
+    LaunchedEffect(hintVersion) {
+        if (hint.isNotEmpty()) {
+            delay(800)
+            hint = ""
+        }
+    }
 
     DisposableEffect(window, pip) {
         val previous = window.attributes.screenBrightness
@@ -90,10 +142,58 @@ internal fun FullPlayer(player: Player, playback: Playback, pip: Boolean, window
     }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(
-            factory = { context ->
-                PlayerView(context).apply {
+            factory = { viewContext ->
+                PlayerView(viewContext).apply {
                     layoutParams = ViewGroup.LayoutParams(-1, -1)
                     this.player = player
+                    setShowPreviousButton(false)
+                    setShowNextButton(false)
+                    setFullscreenButtonState(true)
+                    setFullscreenButtonClickListener { onClose() }
+                    // YouTube gestures: double tap left/right seeks 10 s, vertical swipes set
+                    // brightness (left half) and volume (right half), single tap toggles controls.
+                    val view = this
+                    var swipe = 0f
+                    val detector = GestureDetector(viewContext, object : GestureDetector.SimpleOnGestureListener() {
+                        override fun onDown(e: MotionEvent): Boolean {
+                            swipe = 0f
+                            return true
+                        }
+
+                        override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                            if (view.isControllerFullyVisible) view.hideController() else view.showController()
+                            return true
+                        }
+
+                        override fun onDoubleTap(e: MotionEvent): Boolean {
+                            val forward = e.x > view.width / 2f
+                            val target = (player.currentPosition + if (forward) 10_000 else -10_000)
+                                .coerceIn(0, player.duration.takeIf { it > 0 } ?: Long.MAX_VALUE)
+                            player.seekTo(target)
+                            showHint((if (forward) "+" else "−") + seekLabel)
+                            return true
+                        }
+
+                        override fun onScroll(first: MotionEvent?, e: MotionEvent, dx: Float, dy: Float): Boolean {
+                            val start = first ?: return false
+                            if (kotlin.math.abs(e.y - start.y) < kotlin.math.abs(e.x - start.x)) return false
+                            swipe += dy / view.height
+                            if (start.x < view.width / 2f) {
+                                brightness = (brightness + dy / view.height * 1.4f).coerceIn(.02f, 1f)
+                                brightnessChanged = true
+                                showHint("$brightnessLabel ${(brightness * 100).toInt()}%")
+                            } else if (kotlin.math.abs(swipe) > .06f) {
+                                val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                                val step = if (swipe > 0) 1 else -1
+                                val volume = (audio.getStreamVolume(AudioManager.STREAM_MUSIC) + step).coerceIn(0, max)
+                                audio.setStreamVolume(AudioManager.STREAM_MUSIC, volume, 0)
+                                swipe = 0f
+                                showHint("$volumeLabel $volume/$max")
+                            }
+                            return true
+                        }
+                    })
+                    setOnTouchListener { _, event -> detector.onTouchEvent(event) }
                 }
             },
             modifier = Modifier.fillMaxSize(),
@@ -101,11 +201,17 @@ internal fun FullPlayer(player: Player, playback: Playback, pip: Boolean, window
                 it.player = player
                 it.useController = !pip && !protected
                 it.keepScreenOn = !pip
+                it.resizeMode = if (zoom) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
                 it.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
                     controls = visibility == android.view.View.VISIBLE
                 })
             },
             onRelease = { it.player = null }
+        )
+        if (hint.isNotEmpty() && !pip) Text(
+            hint, Modifier.align(Alignment.Center).clip(RoundedCornerShape(20.dp)).background(Color.Black.copy(alpha = .65f))
+                .padding(horizontal = 18.dp, vertical = 10.dp),
+            color = Color.White, fontWeight = FontWeight.Bold
         )
         if (protected) {
             Box(
@@ -116,64 +222,88 @@ internal fun FullPlayer(player: Player, playback: Playback, pip: Boolean, window
             ) {
                 TextButton({
                     if (blackout) blackout = false else locked = false
-                }, colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) {
+                }, colors = whiteButtons()) {
                     Text(stringResource(if (blackout) R.string.restore_screen else R.string.unlock))
                 }
             }
         } else if (!pip && (controls || playback.error)) {
-            Surface(Modifier.fillMaxWidth().align(Alignment.TopCenter), color = Color(0xE5232829), contentColor = Color.White) {
-                Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClose, colors = whiteButtons()) { Text(stringResource(R.string.minimize)) }
-                        Text(playback.title, Modifier.weight(1f), maxLines = 1,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                        TextButton(onPip, colors = whiteButtons()) { Text(stringResource(R.string.pip)) }
+            Column(Modifier.fillMaxWidth().align(Alignment.TopCenter)
+                .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .75f), Color.Transparent)))
+                .statusBarsPadding().padding(horizontal = 4.dp, vertical = 4.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.minimize), tint = Color.White) }
+                    Text(playback.title, Modifier.weight(1f), color = Color.White, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+                    if (onNext != null) IconButton(onNext) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowForward, stringResource(R.string.next_video), tint = Color.White)
                     }
-                    Row(Modifier.horizontalScroll(rememberScrollState())) {
-                        PlaybackSettingsButton(player, playback, colors = whiteButtons())
-                        TextButton({ menu = R.string.brightness }, colors = whiteButtons()) {
-                            Text(stringResource(R.string.brightness))
-                        }
-                        TextButton({ blackout = true }, colors = whiteButtons()) { Text(stringResource(R.string.amoled)) }
-                        TextButton({ locked = true }, colors = whiteButtons()) { Text(stringResource(R.string.touch_lock)) }
-                        TextButton(onBackground, colors = whiteButtons()) {
-                            Text(stringResource(R.string.background_audio))
+                    TextButton(onPip, colors = whiteButtons()) { Text(stringResource(R.string.pip)) }
+                    Box {
+                        IconButton({ menu = true }) { Icon(Icons.Filled.Settings, stringResource(R.string.playback_settings), tint = Color.White) }
+                        DropdownMenu(menu, { menu = false }) {
+                            val options = listOf(R.string.quality, R.string.captions, R.string.speed, R.string.audio_track)
+                            options.forEach { option ->
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(option)) },
+                                    trailingIcon = {
+                                        when (option) {
+                                            R.string.quality -> qualityLabel(playback, quality)?.let { Text(it) }
+                                            R.string.speed -> Text("${playback.speed}×")
+                                        }
+                                    },
+                                    onClick = { menu = false; dialog = option }
+                                )
+                            }
+                            HorizontalDivider()
+                            DropdownMenuItem(text = { Text(stringResource(if (zoom) R.string.fit_screen else R.string.fill_screen)) },
+                                onClick = { menu = false; zoom = !zoom })
+                            DropdownMenuItem(text = { Text(stringResource(R.string.brightness)) },
+                                onClick = { menu = false; dialog = R.string.brightness })
+                            DropdownMenuItem(text = { Text(stringResource(R.string.amoled)) },
+                                onClick = { menu = false; blackout = true })
+                            DropdownMenuItem(text = { Text(stringResource(R.string.touch_lock)) },
+                                onClick = { menu = false; locked = true })
+                            DropdownMenuItem(text = { Text(stringResource(R.string.background_audio)) },
+                                onClick = { menu = false; onBackground() })
                         }
                     }
-                    if (playback.error) Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.playback_error), Modifier.weight(1f))
-                        TextButton(onRetry, colors = whiteButtons()) {
-                            Text(stringResource(R.string.retry))
-                        }
-                    }
+                }
+                if (playback.error) Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.playback_error), Modifier.weight(1f), color = Color.White)
+                    TextButton(onRetry, colors = whiteButtons()) { Text(stringResource(R.string.retry)) }
                 }
             }
         }
     }
-    if (!pip && menu == R.string.brightness) AlertDialog(
-        onDismissRequest = { menu = 0 },
-        title = { Text(stringResource(menu)) },
+    if (!pip && dialog == R.string.brightness) AlertDialog(
+        onDismissRequest = { dialog = 0 },
+        title = { Text(stringResource(R.string.brightness)) },
         text = {
             Slider(brightness, {
                 brightness = it
                 brightnessChanged = true
-            }, valueRange = .05f..1f)
+            }, valueRange = .02f..1f)
         },
-        confirmButton = { TextButton({ menu = 0 }) { Text(stringResource(R.string.close)) } }
+        confirmButton = { TextButton({ dialog = 0 }) { Text(stringResource(R.string.close)) } }
     )
+    if (!pip && dialog != 0 && dialog != R.string.brightness) PlaybackChoiceDialog(player, playback, dialog, quality) { dialog = 0 }
 }
+
+private fun qualityLabel(playback: Playback, quality: QualityChoice?): String? =
+    quality?.labels?.getOrNull(quality.selected)
+        ?: playback.tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }
+            ?.let { group -> (0 until group.length).firstOrNull(group::isTrackSelected)?.let(group::getTrackFormat) }
+            ?.height?.takeIf { it > 0 }?.let { "${it}p" }
 
 @Composable
 internal fun PlaybackSettingsButton(
     player: Player,
     playback: Playback = rememberPlayback(player),
-    colors: ButtonColors = ButtonDefaults.textButtonColors()
+    colors: ButtonColors = ButtonDefaults.textButtonColors(),
+    quality: QualityChoice? = null
 ) {
     var expanded by remember { mutableStateOf(false) }
     var selected by remember { mutableIntStateOf(0) }
-    val resolution = playback.tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }
-        ?.let { group -> (0 until group.length).firstOrNull(group::isTrackSelected)?.let(group::getTrackFormat) }
-        ?.height?.takeIf { it > 0 }
     Box {
         TextButton({ expanded = true }, colors = colors) { Text(stringResource(R.string.playback_settings)) }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
@@ -182,7 +312,7 @@ internal fun PlaybackSettingsButton(
                     text = { Text(stringResource(option)) },
                     trailingIcon = {
                         when (option) {
-                            R.string.quality -> resolution?.let { Text("${it}p") }
+                            R.string.quality -> qualityLabel(playback, quality)?.let { Text(it) }
                             R.string.speed -> Text("${playback.speed}×")
                         }
                     },
@@ -191,28 +321,41 @@ internal fun PlaybackSettingsButton(
             }
         }
     }
-    if (selected != 0) AlertDialog(
-        onDismissRequest = { selected = 0 },
+    if (selected != 0) PlaybackChoiceDialog(player, playback, selected, quality) { selected = 0 }
+}
+
+@Composable
+private fun PlaybackChoiceDialog(player: Player, playback: Playback, selected: Int, quality: QualityChoice?, done: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = done,
         title = { Text(stringResource(selected)) },
         text = {
-            if (selected == R.string.speed) {
-                Column {
+            when {
+                selected == R.string.speed -> Column {
                     listOf(.25f, .5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { rate ->
-                        TextButton({ player.setPlaybackSpeed(rate); selected = 0 }) {
+                        TextButton({ player.setPlaybackSpeed(rate); done() }) {
                             Text(if (playback.speed == rate) "✓ ${rate}×" else "${rate}×")
                         }
                     }
                 }
-            } else {
-                val type = when (selected) {
-                    R.string.quality -> C.TRACK_TYPE_VIDEO
-                    R.string.captions -> C.TRACK_TYPE_TEXT
-                    else -> C.TRACK_TYPE_AUDIO
+                selected == R.string.quality && quality != null && quality.labels.size > 1 -> Column {
+                    quality.labels.forEachIndexed { index, label ->
+                        TextButton({ quality.onSelect(index); done() }) {
+                            Text(if (index == quality.selected) "✓ $label" else label)
+                        }
+                    }
                 }
-                TrackChoices(player, playback.tracks, type) { selected = 0 }
+                else -> {
+                    val type = when (selected) {
+                        R.string.quality -> C.TRACK_TYPE_VIDEO
+                        R.string.captions -> C.TRACK_TYPE_TEXT
+                        else -> C.TRACK_TYPE_AUDIO
+                    }
+                    TrackChoices(player, playback.tracks, type, done)
+                }
             }
         },
-        confirmButton = { TextButton({ selected = 0 }) { Text(stringResource(R.string.close)) } }
+        confirmButton = { TextButton(done) { Text(stringResource(R.string.close)) } }
     )
 }
 

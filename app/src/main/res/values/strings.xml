@@ -86,4 +86,9 @@
     <string name="clear">Clear</string>
     <string name="remove">Remove</string>
     <string name="edit_query">Edit search</string>
+    <string name="seek_seconds">10 s</string>
+    <string name="volume">Volume</string>
+    <string name="next_video">Next video</string>
+    <string name="fit_screen">Fit to screen</string>
+    <string name="fill_screen">Fill screen</string>
 </resources>

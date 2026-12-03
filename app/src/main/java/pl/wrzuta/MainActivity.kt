@@ -5,6 +5,7 @@ package pl.wrzuta
 import android.app.PictureInPictureParams
 import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Bundle
@@ -52,6 +53,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -230,6 +232,7 @@ class MainActivity : ComponentActivity() {
             var seekOnRetry by remember { mutableLongStateOf(0) }
             var resolving by remember { mutableStateOf(false) }
             var streamFailed by remember { mutableStateOf(false) }
+            var currentSource by remember { mutableStateOf<Pair<String, PlaybackSource>?>(null) }
 
             LaunchedEffect(selected?.url, player, retry) {
                 streamFailed = false
@@ -253,6 +256,7 @@ class MainActivity : ComponentActivity() {
                     else withContext(Dispatchers.IO) { youtubeStreams(video.url, attempt) }
                     model.details.value = source.details
                     play(video, source, session, position)
+                    currentSource = video.url to source
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
@@ -321,9 +325,38 @@ class MainActivity : ComponentActivity() {
                     else -> tab = Tab.HOME.name
                 }
             }
+            val quality = currentSource?.takeIf { (url, _) -> url == selected?.url && url == playback.mediaId }
+                ?.second?.takeIf { it.qualities.size > 1 }?.let { source ->
+                    QualityChoice(source.qualities.map(PlaybackSource::label),
+                        source.qualities.indexOfFirst { it.label == source.label }) { index ->
+                        val video = selected
+                        val session = player
+                        if (video != null && session != null) {
+                            val chosen = source.qualities[index].copy(qualities = source.qualities)
+                            play(video, chosen, session, session.currentPosition)
+                            currentSource = video.url to chosen
+                        }
+                    }
+                }
+            val next = details?.related?.firstOrNull()
+            val onNext = next?.let { item -> { openVideo(item) } }
+            // Landscape full screen for wide videos, and full screen when the phone is turned sideways.
+            DisposableEffect(fullscreen && !pip, playback.portrait) {
+                if (fullscreen && !pip) {
+                    requestedOrientation = if (playback.portrait) ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                }
+                onDispose { requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+            }
+            val orientation = LocalConfiguration.current.orientation
+            LaunchedEffect(orientation) {
+                val video = selected
+                if (orientation == Configuration.ORIENTATION_LANDSCAPE && video != null && !video.shorts &&
+                    playback.mediaId == video.url && !pip) fullscreen = true
+            }
             if ((fullscreen || pip) && player != null && !resolving) {
                 FullPlayer(
-                    player, playback, pip, window,
+                    player, playback, pip, window, quality, onNext,
                     onClose = { fullscreen = false },
                     onPip = ::openPip,
                     onBackground = {
@@ -362,6 +395,7 @@ class MainActivity : ComponentActivity() {
                             subscriptions.any { it.url == video.channelUrl },
                             player = player?.takeIf { playback.mediaId == video.url },
                             playback = playback,
+                            quality = quality,
                             loading = resolving || player == null || (playback.mediaId == video.url && playback.buffering),
                             failed = streamFailed || (playback.mediaId == video.url && playback.error),
                             autoplay = autoplay,
@@ -992,6 +1026,7 @@ private fun VideoDetails(
     subscribed: Boolean,
     player: Player?,
     playback: Playback,
+    quality: QualityChoice?,
     loading: Boolean,
     failed: Boolean,
     autoplay: Boolean,
@@ -1012,7 +1047,13 @@ private fun VideoDetails(
         Box(Modifier.fillMaxWidth().aspectRatio(ratio).background(Color.Black)) {
             if (player == null || failed) Artwork(video.artwork(large = true), Modifier.fillMaxSize())
             else AndroidView(
-                factory = { context -> PlayerView(context) },
+                factory = { context ->
+                    PlayerView(context).apply {
+                        setShowPreviousButton(false)
+                        setShowNextButton(false)
+                        setFullscreenButtonClickListener { onFullscreen() }
+                    }
+                },
                 modifier = Modifier.fillMaxSize(),
                 onRelease = { it.player = null },
                 update = { if (it.player !== player) it.player = player }
@@ -1073,7 +1114,7 @@ private fun VideoDetails(
                         PillAction(stringResource(R.string.background_audio), null, onBackground)
                         Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                             PlaybackSettingsButton(player, playback,
-                                ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface))
+                                ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface), quality)
                         }
                     }
                 }

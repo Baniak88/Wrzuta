@@ -15,6 +15,12 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 The repository pins Gradle 8.11.1, Android Gradle Plugin 8.9.3, Kotlin 2.1.21, Compose BOM 2025.05.01, Media3 1.7.1, Room 2.7.2 and NewPipe Extractor v0.27.1.
 
+## What's new in 1.6
+
+- Faster YouTube playback: progressive files download in short range requests, which YouTube serves at full speed, and playback starts after half a second of buffer. Extraction is warmed up at launch from the cached home feed, and the first two search results are resolved in advance.
+- Real quality choice (144p–1080p) for YouTube videos without an adaptive stream; playback continues from the same position. Videos start in 720p when available.
+- Full-screen player: wide videos turn to landscape, and turning the phone opens full screen. Double-tap left or right seeks 10 s, swiping on the left changes brightness and on the right changes volume. A settings menu holds quality, captions, speed, audio track, fill screen, brightness, black screen, touch lock and background audio. A next button plays the first "Up next" video, and the player's full-screen button works in both directions.
+
 ## What's new in 1.5
 
 - New dark look with a green accent: a full-bleed hero with **Play**, **Add** and **Info**, a dismissible "Paste & play" card, poster carousels with **See all**, round "Continue watching" artwork, popular channel avatars and a Shorts row. The light theme is still available in Settings.

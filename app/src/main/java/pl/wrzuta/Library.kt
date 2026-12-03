@@ -150,6 +150,8 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
             if (cached.isNotEmpty() && home.value.videos.size <= 1) {
                 home.value = home.value.copy(videos = (listOf(Catalog.sample) + cached).distinctBy(Video::url))
             }
+            // Warm up YouTube extraction (player code, client keys) before the first tap.
+            prefetch(cached.firstOrNull { !it.direct })
         }
         refreshHome()
     }
@@ -273,6 +275,7 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
                 val page = withContext(Dispatchers.IO) { Catalog.searchPage(term) }
                 searchResults.put(key, page)
                 nextSearch = page.next
+                page.videos.take(2).forEach(::prefetch)
                 Feed(page.videos, hasMore = page.next != null)
             } catch (cancelled: CancellationException) {
                 throw cancelled

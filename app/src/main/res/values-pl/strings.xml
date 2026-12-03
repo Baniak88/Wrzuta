@@ -86,4 +86,9 @@
     <string name="clear">Wyczyść</string>
     <string name="remove">Usuń</string>
     <string name="edit_query">Edytuj wyszukiwanie</string>
+    <string name="seek_seconds">10 s</string>
+    <string name="volume">Głośność</string>
+    <string name="next_video">Następny film</string>
+    <string name="fit_screen">Dopasuj do ekranu</string>
+    <string name="fill_screen">Wypełnij ekran</string>
 </resources>

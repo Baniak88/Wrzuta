@@ -24,10 +24,20 @@ class PlaybackService : MediaSessionService() {
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
-        val sources = DefaultMediaSourceFactory(this)
+        // Short range requests keep YouTube downloads at full speed (see ChunkedDataSource).
+        val data = ChunkedDataSource.Factory(
+            androidx.media3.datasource.DefaultDataSource.Factory(
+                this,
+                androidx.media3.datasource.DefaultHttpDataSource.Factory()
+                    .setAllowCrossProtocolRedirects(false)
+                    .setConnectTimeoutMs(10_000)
+                    .setReadTimeoutMs(15_000)
+            )
+        )
+        val sources = DefaultMediaSourceFactory(data)
         val player = ExoPlayer.Builder(this)
             .setLoadControl(DefaultLoadControl.Builder()
-                .setBufferDurationsMs(30_000, 50_000, 900, 2_500)
+                .setBufferDurationsMs(20_000, 50_000, 500, 1_500)
                 .build())
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(10_000)
