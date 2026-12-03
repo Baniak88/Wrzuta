@@ -322,7 +322,8 @@ class MainActivity : ComponentActivity() {
                             }
                             Tab.SEARCH -> {
                                 val feed by model.search.collectAsStateWithLifecycle()
-                                var searchText by rememberSaveableValue(model.query.value)
+                                val submittedQuery by model.query.collectAsStateWithLifecycle()
+                                var searchText by rememberSaveableValue(submittedQuery)
                                 val keyboard = LocalSoftwareKeyboardController.current
                                 val submit = { keyboard?.hide(); model.searchFor(searchText); Unit }
                                 OutlinedTextField(
@@ -335,7 +336,7 @@ class MainActivity : ComponentActivity() {
                                 )
                                 FeedList(
                                     feed,
-                                    if (model.query.value.isBlank()) R.string.search_empty else R.string.no_results,
+                                    if (submittedQuery.isBlank()) R.string.search_empty else R.string.no_results,
                                     { model.searchFor(searchText) }
                                 ) { model.selection.value = it }
                             }
