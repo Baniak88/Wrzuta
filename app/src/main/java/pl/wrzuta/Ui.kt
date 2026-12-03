@@ -213,24 +213,24 @@ internal fun GreenChip(text: String, selected: Boolean, onClick: () -> Unit) {
 /** Portrait poster card from the "Popular on" carousel. */
 @Composable
 internal fun PosterCard(video: Video, onOpen: () -> Unit, width: Dp = 168.dp, height: Dp = 212.dp) {
-    Column(Modifier.width(width).clip(RoundedCornerShape(20.dp)).clickable(onClick = onOpen)) {
+    Column(Modifier.width(width).clickable(onClick = onOpen)) {
         Box(Modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(20.dp))) {
             Artwork(video.artwork(large = true), Modifier.fillMaxSize())
             DurationBadge(video, Modifier.align(Alignment.BottomEnd))
         }
         Spacer(Modifier.height(10.dp))
-        Text(metaLine(video, withChannel = true).ifBlank { " " }, color = Muted,
+        Text(metaLine(video, withChannel = true).ifBlank { " " }, Modifier.padding(horizontal = 2.dp), color = Muted,
             style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(2.dp))
-        Text(video.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(video.title, Modifier.padding(horizontal = 2.dp), style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 
 /** Large round artwork like the design's "Soon" row. */
 @Composable
 internal fun RoundCard(video: Video, subtitle: String, onOpen: () -> Unit) {
-    Column(Modifier.width(118.dp).clip(RoundedCornerShape(16.dp)).clickable(onClick = onOpen),
+    Column(Modifier.width(118.dp).clickable(onClick = onOpen),
         horizontalAlignment = Alignment.CenterHorizontally) {
         Artwork(video.artwork(large = true), Modifier.size(104.dp).clip(CircleShape))
         Spacer(Modifier.height(10.dp))
@@ -243,7 +243,7 @@ internal fun RoundCard(video: Video, subtitle: String, onOpen: () -> Unit) {
 
 @Composable
 internal fun ChannelBubble(name: String, image: String, subtitle: String, onOpen: () -> Unit) {
-    Column(Modifier.width(80.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = onOpen),
+    Column(Modifier.width(84.dp).clickable(onClick = onOpen),
         horizontalAlignment = Alignment.CenterHorizontally) {
         Avatar(name, image, 64.dp)
         Spacer(Modifier.height(8.dp))

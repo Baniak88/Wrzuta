@@ -72,6 +72,30 @@ internal val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
     }
 }
 
+data class HomeSection(val id: String, val visible: Boolean = true) {
+    companion object {
+        const val HERO = "hero"
+        const val PROMO = "promo"
+        const val POPULAR = "popular"
+        const val CONTINUE = "continue"
+        const val CHANNELS = "channels"
+        const val SHORTS = "shorts"
+        const val RECOMMENDED = "recommended"
+        val defaults = listOf(HERO, PROMO, POPULAR, CONTINUE, CHANNELS, SHORTS, RECOMMENDED).map { HomeSection(it) }
+
+        /** Reads "id:1,id:0" keeping unknown ids out and appending sections added in newer versions. */
+        fun parse(text: String?): List<HomeSection> {
+            val saved = text.orEmpty().split(',').mapNotNull { entry ->
+                val id = entry.substringBefore(':')
+                if (defaults.none { it.id == id }) null else HomeSection(id, entry.substringAfter(':', "1") != "0")
+            }.distinctBy(HomeSection::id)
+            return saved + defaults.filter { default -> saved.none { it.id == default.id } }
+        }
+
+        fun format(sections: List<HomeSection>) = sections.joinToString(",") { "${it.id}:${if (it.visible) 1 else 0}" }
+    }
+}
+
 data class Feed(
     val videos: List<Video> = emptyList(),
     val loading: Boolean = false,
@@ -124,6 +148,11 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
     val promoHidden = MutableStateFlow(preferences.getBoolean("promo_hidden", false))
     val autoplay = MutableStateFlow(preferences.getBoolean("autoplay", true))
     val details = MutableStateFlow<VideoDetailsInfo?>(null)
+    val sections = MutableStateFlow(HomeSection.parse(preferences.getString("home_sections", null)))
+    val language = MutableStateFlow(preferences.getString("language", "").orEmpty())
+    val startTab = MutableStateFlow(preferences.getString("start_tab", "HOME").orEmpty())
+    /** The video loaded in the player, so the mini player can reopen its watch page. */
+    val nowPlaying = MutableStateFlow<Video?>(null)
     val suggestions = MutableStateFlow<List<String>>(emptyList())
     private val homeCache = java.io.File(app.cacheDir, "home-feed.json")
     private var nextSearch: (() -> ResultPage)? = null
@@ -154,6 +183,25 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
             prefetch(cached.firstOrNull { !it.direct })
         }
         refreshHome()
+    }
+
+    fun setSections(value: List<HomeSection>) {
+        preferences.edit().putString("home_sections", HomeSection.format(value)).apply()
+        sections.value = value
+        if (value.any { it.id == HomeSection.PROMO && it.visible }) {
+            preferences.edit().putBoolean("promo_hidden", false).apply()
+            promoHidden.value = false
+        }
+    }
+
+    fun setLanguage(tag: String) {
+        preferences.edit().putString("language", tag).commit()
+        language.value = tag
+    }
+
+    fun setStartTab(tab: String) {
+        preferences.edit().putString("start_tab", tab).apply()
+        startTab.value = tab
     }
 
     fun hidePromo() {

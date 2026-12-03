@@ -80,6 +80,63 @@ internal fun rememberPlayback(player: Player?): Playback {
     return playback
 }
 
+/**
+ * YouTube-style touch handling on a PlayerView: single tap toggles the controls, double tap on the
+ * left/right half seeks 10 s, vertical flings call [onSwipeDown]/[onSwipeUp] and, when
+ * [onEdgeScroll] is given, vertical drags on the outer thirds report (left side, fraction of height).
+ */
+@SuppressLint("ClickableViewAccessibility")
+internal fun PlayerView.installGestures(
+    player: Player,
+    seekLabel: String,
+    onHint: (String) -> Unit,
+    onSwipeDown: (() -> Unit)?,
+    onSwipeUp: (() -> Unit)?,
+    onEdgeScroll: ((Boolean, Float) -> Unit)? = null
+) {
+    val view = this
+    val detector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+        override fun onDown(e: MotionEvent) = true
+
+        override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+            if (!view.useController) return false
+            if (view.isControllerFullyVisible) view.hideController() else view.showController()
+            return true
+        }
+
+        override fun onDoubleTap(e: MotionEvent): Boolean {
+            val forward = e.x > view.width / 2f
+            val target = (player.currentPosition + if (forward) 10_000 else -10_000)
+                .coerceIn(0, player.duration.takeIf { it > 0 } ?: Long.MAX_VALUE)
+            player.seekTo(target)
+            onHint((if (forward) "+" else "−") + seekLabel)
+            return true
+        }
+
+        private fun edge(x: Float) = onEdgeScroll != null && (x < view.width * .35f || x > view.width * .65f)
+
+        override fun onScroll(first: MotionEvent?, e: MotionEvent, dx: Float, dy: Float): Boolean {
+            val start = first ?: return false
+            if (!edge(start.x) || kotlin.math.abs(e.y - start.y) < kotlin.math.abs(e.x - start.x)) return false
+            onEdgeScroll?.invoke(start.x < view.width / 2f, dy / view.height)
+            return true
+        }
+
+        override fun onFling(first: MotionEvent?, e: MotionEvent, vx: Float, vy: Float): Boolean {
+            val start = first ?: return false
+            if (edge(start.x) || kotlin.math.abs(vy) < kotlin.math.abs(vx) * 1.5f || kotlin.math.abs(vy) < 900) return false
+            val distance = e.y - start.y
+            when {
+                distance > view.height * .12f && onSwipeDown != null -> onSwipeDown()
+                distance < -view.height * .12f && onSwipeUp != null -> onSwipeUp()
+                else -> return false
+            }
+            return true
+        }
+    })
+    setOnTouchListener { _, event -> detector.onTouchEvent(event) }
+}
+
 /** Quality choices for progressive YouTube sources; empty when the player picks adaptive tracks itself. */
 internal class QualityChoice(val labels: List<String>, val selected: Int, val onSelect: (Int) -> Unit)
 
@@ -106,6 +163,7 @@ internal fun FullPlayer(
     var menu by remember { mutableStateOf(false) }
     var dialog by remember { mutableIntStateOf(0) }
     var hint by remember { mutableStateOf("") }
+    var volumeSwipe by remember { mutableFloatStateOf(0f) }
     var hintVersion by remember { mutableIntStateOf(0) }
     val protected = (locked || blackout) && !pip
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -150,50 +208,25 @@ internal fun FullPlayer(
                     setShowNextButton(false)
                     setFullscreenButtonState(true)
                     setFullscreenButtonClickListener { onClose() }
-                    // YouTube gestures: double tap left/right seeks 10 s, vertical swipes set
-                    // brightness (left half) and volume (right half), single tap toggles controls.
-                    val view = this
-                    var swipe = 0f
-                    val detector = GestureDetector(viewContext, object : GestureDetector.SimpleOnGestureListener() {
-                        override fun onDown(e: MotionEvent): Boolean {
-                            swipe = 0f
-                            return true
-                        }
-
-                        override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                            if (view.isControllerFullyVisible) view.hideController() else view.showController()
-                            return true
-                        }
-
-                        override fun onDoubleTap(e: MotionEvent): Boolean {
-                            val forward = e.x > view.width / 2f
-                            val target = (player.currentPosition + if (forward) 10_000 else -10_000)
-                                .coerceIn(0, player.duration.takeIf { it > 0 } ?: Long.MAX_VALUE)
-                            player.seekTo(target)
-                            showHint((if (forward) "+" else "−") + seekLabel)
-                            return true
-                        }
-
-                        override fun onScroll(first: MotionEvent?, e: MotionEvent, dx: Float, dy: Float): Boolean {
-                            val start = first ?: return false
-                            if (kotlin.math.abs(e.y - start.y) < kotlin.math.abs(e.x - start.x)) return false
-                            swipe += dy / view.height
-                            if (start.x < view.width / 2f) {
-                                brightness = (brightness + dy / view.height * 1.4f).coerceIn(.02f, 1f)
-                                brightnessChanged = true
-                                showHint("$brightnessLabel ${(brightness * 100).toInt()}%")
-                            } else if (kotlin.math.abs(swipe) > .06f) {
+                    // Double tap seeks, swipes on the left/right edge set brightness/volume,
+                    // a swipe down in the middle leaves full screen as in the YouTube app.
+                    installGestures(player, seekLabel, ::showHint, onSwipeDown = onClose, onSwipeUp = null) { left, delta ->
+                        if (left) {
+                            brightness = (brightness + delta * 1.4f).coerceIn(.02f, 1f)
+                            brightnessChanged = true
+                            showHint("$brightnessLabel ${(brightness * 100).toInt()}%")
+                        } else {
+                            volumeSwipe += delta
+                            if (kotlin.math.abs(volumeSwipe) > .06f) {
                                 val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                                val step = if (swipe > 0) 1 else -1
-                                val volume = (audio.getStreamVolume(AudioManager.STREAM_MUSIC) + step).coerceIn(0, max)
+                                val volume = (audio.getStreamVolume(AudioManager.STREAM_MUSIC) + if (volumeSwipe > 0) 1 else -1)
+                                    .coerceIn(0, max)
                                 audio.setStreamVolume(AudioManager.STREAM_MUSIC, volume, 0)
-                                swipe = 0f
+                                volumeSwipe = 0f
                                 showHint("$volumeLabel $volume/$max")
                             }
-                            return true
                         }
-                    })
-                    setOnTouchListener { _, event -> detector.onTouchEvent(event) }
+                    }
                 }
             },
             modifier = Modifier.fillMaxSize(),

@@ -25,3 +25,17 @@ class CatalogTest {
         assertEquals("1:01:01", durationLabel(3661))
     }
 }
+
+class HomeSectionTest {
+    @Test fun keepsOrderAndVisibilityAndAddsNewSections() {
+        val parsed = HomeSection.parse("shorts:0,hero:1,unknown:1")
+        assertEquals(listOf("shorts", "hero"), parsed.take(2).map { it.id })
+        assertEquals(false, parsed.first().visible)
+        assertEquals(HomeSection.defaults.size, parsed.size)
+        assertEquals(parsed, HomeSection.parse(HomeSection.format(parsed)))
+    }
+
+    @Test fun usesDefaultsWhenNothingIsSaved() {
+        assertEquals(HomeSection.defaults, HomeSection.parse(null))
+    }
+}

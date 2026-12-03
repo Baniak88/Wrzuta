@@ -91,4 +91,13 @@
     <string name="next_video">Next video</string>
     <string name="fit_screen">Fit to screen</string>
     <string name="fill_screen">Fill screen</string>
+    <string name="hero_banner">Main banner</string>
+    <string name="language">Language</string>
+    <string name="playback">Playback</string>
+    <string name="start_screen">Start screen</string>
+    <string name="home_layout">Home screen layout</string>
+    <string name="home_layout_hint">Turn sections on or off and move them up or down.</string>
+    <string name="move_up">Move up</string>
+    <string name="move_down">Move down</string>
+    <string name="reset_layout">Restore default layout</string>
 </resources>
