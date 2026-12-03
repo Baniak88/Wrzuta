@@ -26,7 +26,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -137,6 +136,34 @@ internal fun PlayerView.installGestures(
     setOnTouchListener { _, event -> detector.onTouchEvent(event) }
 }
 
+/**
+ * Wraps the session player so the controller shows working ⏮ ⏭ buttons: next plays the first
+ * "Up next" video; previous restarts the video, or after the first 3 s… returns to the previous one.
+ * Callbacks are read on every press, so they can change without rebuilding the wrapper.
+ */
+internal fun navigationPlayer(player: Player, next: () -> (() -> Unit)?, previous: () -> (() -> Unit)?): Player =
+    object : androidx.media3.common.ForwardingPlayer(player) {
+        override fun getAvailableCommands(): Player.Commands = super.getAvailableCommands().buildUpon()
+            .addIf(Player.COMMAND_SEEK_TO_NEXT, next() != null)
+            .addIf(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM, next() != null)
+            .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+            .addIf(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM, previous() != null)
+            .build()
+
+        override fun isCommandAvailable(command: Int) = availableCommands.contains(command)
+        override fun hasNextMediaItem() = next() != null || super.hasNextMediaItem()
+        override fun hasPreviousMediaItem() = previous() != null || super.hasPreviousMediaItem()
+        override fun seekToNext() = next()?.invoke() ?: super.seekToNext()
+        override fun seekToNextMediaItem() = next()?.invoke() ?: super.seekToNextMediaItem()
+
+        override fun seekToPrevious() {
+            val back = previous()
+            if (back == null || currentPosition > 3_000) seekTo(0) else back()
+        }
+
+        override fun seekToPreviousMediaItem() = previous()?.invoke() ?: seekTo(0)
+    }
+
 /** Quality choices for progressive YouTube sources; empty when the player picks adaptive tracks itself. */
 internal class QualityChoice(val labels: List<String>, val selected: Int, val onSelect: (Int) -> Unit)
 
@@ -149,6 +176,7 @@ internal fun FullPlayer(
     window: Window,
     quality: QualityChoice?,
     onNext: (() -> Unit)?,
+    onPrevious: (() -> Unit)?,
     onClose: () -> Unit,
     onPip: () -> Unit,
     onBackground: () -> Unit,
@@ -164,6 +192,9 @@ internal fun FullPlayer(
     var dialog by remember { mutableIntStateOf(0) }
     var hint by remember { mutableStateOf("") }
     var playerView by remember { mutableStateOf<PlayerView?>(null) }
+    val nextAction by rememberUpdatedState(onNext)
+    val previousAction by rememberUpdatedState(onPrevious)
+    val controlled = remember(player) { navigationPlayer(player, { nextAction }, { previousAction }) }
     var volumeSwipe by remember { mutableFloatStateOf(0f) }
     var hintVersion by remember { mutableIntStateOf(0) }
     val protected = (locked || blackout) && !pip
@@ -213,9 +244,7 @@ internal fun FullPlayer(
             factory = { viewContext ->
                 PlayerView(viewContext).apply {
                     layoutParams = ViewGroup.LayoutParams(-1, -1)
-                    this.player = player
-                    setShowPreviousButton(false)
-                    setShowNextButton(false)
+                    this.player = controlled
                     setFullscreenButtonState(true)
                     setFullscreenButtonClickListener { onClose() }
                     controllerShowTimeoutMs = 3000
@@ -243,7 +272,7 @@ internal fun FullPlayer(
             },
             modifier = Modifier.fillMaxSize(),
             update = {
-                it.player = player
+                if (it.player !== controlled) it.player = controlled
                 it.useController = !pip && !protected
                 it.keepScreenOn = !pip
                 it.resizeMode = if (zoom) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
@@ -279,9 +308,6 @@ internal fun FullPlayer(
                     IconButton(onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.minimize), tint = Color.White) }
                     Text(playback.title, Modifier.weight(1f), color = Color.White, maxLines = 1,
                         overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-                    if (onNext != null) IconButton(onNext) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowForward, stringResource(R.string.next_video), tint = Color.White)
-                    }
                     TextButton(onPip, colors = whiteButtons()) { Text(stringResource(R.string.pip)) }
                     Box {
                         IconButton({ menu = true }) { Icon(Icons.Filled.Settings, stringResource(R.string.playback_settings), tint = Color.White) }

@@ -360,6 +360,7 @@ class MainActivity : ComponentActivity() {
                 }
             val next = details?.related?.firstOrNull()
             val onNext = next?.let { item -> { openVideo(item) } }
+            val onPrevious = if (previousVideos.isNotEmpty() && selected != null) ::openPrevious else null
             // Landscape full screen for wide videos, and full screen when the phone is turned sideways.
             DisposableEffect(fullscreen && !pip, playback.portrait) {
                 if (fullscreen && !pip) {
@@ -376,7 +377,7 @@ class MainActivity : ComponentActivity() {
             }
             if ((fullscreen || pip) && player != null && !resolving) {
                 FullPlayer(
-                    player, playback, pip, window, quality, onNext,
+                    player, playback, pip, window, quality, onNext, onPrevious,
                     onClose = { fullscreen = false },
                     onPip = ::openPip,
                     onBackground = {
@@ -456,6 +457,8 @@ class MainActivity : ComponentActivity() {
                             onFavourite = { model.favourite(video) },
                             onSubscribe = { model.subscribe(video, subscriptions.any { it.url == video.channelUrl }) },
                             onChannel = { openChannel(video.channelUrl, video.channel, details?.avatar ?: video.avatar) },
+                            onNext = onNext,
+                            onPrevious = onPrevious,
                             onOpen = open
                         )
                         seeAll.isNotEmpty() -> {
@@ -543,8 +546,25 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Videos watched before the current one in this session, for the ⏮ button. */
+    private val previousVideos = mutableStateListOf<Video>()
+
     private fun openVideo(video: Video) {
-        if (model.selection.value?.url != video.url) model.details.value = null
+        val current = model.selection.value
+        if (current?.url != video.url) {
+            model.details.value = null
+            if (current != null) {
+                previousVideos.remove(video)
+                previousVideos.add(current)
+                if (previousVideos.size > 50) previousVideos.removeAt(0)
+            }
+        }
+        model.selection.value = video
+    }
+
+    private fun openPrevious() {
+        val video = previousVideos.removeLastOrNull() ?: return
+        model.details.value = null
         model.selection.value = video
     }
 
@@ -1231,11 +1251,16 @@ private fun VideoDetails(
     onFavourite: () -> Unit,
     onSubscribe: () -> Unit,
     onChannel: () -> Unit,
+    onNext: (() -> Unit)?,
+    onPrevious: (() -> Unit)?,
     onOpen: (Video) -> Unit
 ) {
     var expanded by remember(video.url) { mutableStateOf(false) }
     var hint by remember { mutableStateOf("") }
     val seekLabel = stringResource(R.string.seek_seconds)
+    val nextAction by rememberUpdatedState(onNext)
+    val previousAction by rememberUpdatedState(onPrevious)
+    val controlled = remember(player) { player?.let { navigationPlayer(it, { nextAction }, { previousAction }) } }
     LaunchedEffect(hint) {
         if (hint.isNotEmpty()) {
             kotlinx.coroutines.delay(700)
@@ -1249,8 +1274,6 @@ private fun VideoDetails(
             else AndroidView(
                 factory = { context ->
                     PlayerView(context).apply {
-                        setShowPreviousButton(false)
-                        setShowNextButton(false)
                         keepScreenOn = true
                         controllerShowTimeoutMs = 3000
                         setFullscreenButtonClickListener { onFullscreen() }
@@ -1260,7 +1283,7 @@ private fun VideoDetails(
                 },
                 modifier = Modifier.fillMaxSize(),
                 onRelease = { it.player = null },
-                update = { if (it.player !== player) it.player = player }
+                update = { if (it.player !== controlled) it.player = controlled }
             )
             if (loading && !failed) CircularProgressIndicator(Modifier.align(Alignment.Center), color = Green)
             if (hint.isNotEmpty()) Text(
