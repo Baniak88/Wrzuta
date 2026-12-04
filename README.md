@@ -15,6 +15,15 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 The repository pins Gradle 8.11.1, Android Gradle Plugin 8.9.3, Kotlin 2.1.21, Compose BOM 2025.05.01, Media3 1.7.1, Room 2.7.2 and NewPipe Extractor v0.27.1.
 
+## What's new in 1.10
+
+- The Shorts tab opens straight into the vertical viewer, as in the YouTube app. It keeps loading new shorts as you swipe, so the feed does not end.
+- Home shows new uploads from the channels you follow first, then what is popular. It refreshes when you come back to the app after 10 minutes. A chip at the start of the category row sorts home by Recommended, Newest or Most viewed.
+- Search results have a Sort menu: Relevance, Newest or Most viewed. The sort applies to the results loaded so far, so the app loads a few more pages first.
+- Settings has a Region option. Trending, categories, Shorts and search follow the chosen country, or the phone's country on Automatic.
+- If YouTube's trending page is unavailable, home falls back to other popular lists.
+- The APK is signed with a fixed key, so new versions install over old ones. Remove a version older than 1.10 once before installing.
+
 ## What's new in 1.9
 
 - Shorts play like in the YouTube app: a full-height vertical viewer where a swipe up or down moves to the next or previous short. Each short plays on its own and loops. Tap to pause, and use the side buttons to save or share. The channel name opens the channel, and the next two shorts are prepared in advance.

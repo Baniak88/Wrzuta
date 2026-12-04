@@ -112,4 +112,12 @@
     <string name="chip_cooking">Cooking</string>
     <string name="chip_science">Science</string>
     <string name="following">Following</string>
+    <string name="region">Region</string>
+    <string name="region_hint">Trending, categories, Shorts and search results are chosen for this country.</string>
+    <string name="region_auto">Automatic (%1$s)</string>
+    <string name="sort">Sort</string>
+    <string name="sort_relevance">Relevance</string>
+    <string name="sort_newest">Newest</string>
+    <string name="sort_popular">Most viewed</string>
+    <string name="sort_recommended">Recommended</string>
 </resources>

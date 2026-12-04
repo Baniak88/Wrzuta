@@ -73,6 +73,21 @@ internal fun compactNumber(value: Long): String =
 internal fun viewsLabel(views: Long): String =
     if (views < 0) "" else stringResource(R.string.views_count, compactNumber(views))
 
+/** Upload time in epoch milliseconds when known, for sorting by newest. */
+internal fun Video.uploadedMillis(): Long? = when {
+    uploaded.startsWith("@") -> uploaded.drop(1).toLongOrNull()
+    Regex("""\d{4}-\d{2}-\d{2}T.*""").matches(uploaded) ->
+        runCatching { java.time.OffsetDateTime.parse(uploaded).toInstant().toEpochMilli() }.getOrNull()
+    else -> null
+}
+
+/** 0 = as delivered (relevance/recommended), 1 = newest first, 2 = most viewed first. */
+internal fun List<Video>.sortedBy(order: Int): List<Video> = when (order) {
+    1 -> sortedByDescending { it.uploadedMillis() ?: Long.MIN_VALUE }
+    2 -> sortedByDescending { it.views }
+    else -> this
+}
+
 /** Relative upload time ("2 tyg. temu") for stored "@epoch" values; plain text is shown as it is. */
 internal fun uploadedText(value: String): String {
     val millis = when {

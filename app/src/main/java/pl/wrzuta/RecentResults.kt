@@ -21,4 +21,7 @@ internal class RecentResults<K, V>(
         entries[key] = Entry(value, nowMillis() + ttlMillis)
         if (entries.size > maxEntries) entries.remove(entries.keys.first())
     }
+
+    @Synchronized
+    fun clear() = entries.clear()
 }

@@ -147,6 +147,8 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         backgroundAudio = false
+        // Back in the app after a while: show what is new, like YouTube's home does.
+        model.refreshHomeIfStale()
     }
 
     override fun onUserLeaveHint() {
@@ -246,6 +248,7 @@ class MainActivity : ComponentActivity() {
             var channelAvatar by rememberSaveableValue("")
             var seeAll by rememberSaveableValue("")
             var shortLoaded by remember { mutableStateOf(false) }
+            var shortsEntry by remember { mutableIntStateOf(0) }
             val selected by model.selection.collectAsStateWithLifecycle()
             val details by model.details.collectAsStateWithLifecycle()
             val autoplay by model.autoplay.collectAsStateWithLifecycle()
@@ -342,11 +345,23 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(shortsSession != null, player) {
                 player?.repeatMode = if (shortsSession != null) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
             }
+            // The Shorts tab is the vertical viewer itself, as in the YouTube app.
+            val shortsFeed by model.shorts.collectAsStateWithLifecycle()
+            LaunchedEffect(current, shortsEntry, shortsFeed.videos.isNotEmpty(), settings) {
+                if (current == Tab.SHORTS && !settings && model.shortsSession.value == null && shortsFeed.videos.isNotEmpty()) {
+                    openShorts(shortsFeed.videos, 0, fromFeed = true)
+                }
+            }
             BackHandler(!pip && !fullscreen && (settings || shortsSession != null || selected != null || seeAll.isNotEmpty() ||
                 channelUrl.isNotEmpty() || current.name != startTab)) {
                 when {
                     settings -> settings = false
-                    shortsSession != null -> closeShorts()
+                    shortsSession != null -> {
+                        // Leaving the Shorts tab's own viewer goes back like YouTube, not to an empty grid.
+                        val inTab = current == Tab.SHORTS && shortsSession?.fromFeed == true
+                        closeShorts()
+                        if (inTab) tab = if (startTab == Tab.SHORTS.name) Tab.HOME.name else startTab
+                    }
                     selected != null -> model.selection.value = null
                     seeAll.isNotEmpty() -> seeAll = ""
                     channelUrl.isNotEmpty() -> channelUrl = ""
@@ -416,6 +431,7 @@ class MainActivity : ComponentActivity() {
                         }
                         BottomNavigation(current) { item ->
                             if (shortsSession != null) closeShorts()
+                            if (item == Tab.SHORTS) shortsEntry++
                             tab = item.name
                             settings = false
                             channelUrl = ""
@@ -432,13 +448,15 @@ class MainActivity : ComponentActivity() {
                             // Shorts open in the vertical viewer, continuing with the rest of the Shorts feed.
                             val feed = model.shorts.value.videos
                             val index = feed.indexOfFirst { it.url == item.url }
-                            if (index >= 0) openShorts(feed, index)
+                            if (index >= 0) openShorts(feed, index, fromFeed = true)
                             else openShorts(listOf(item) + feed.filter { it.url != item.url }, 0)
                         } else openVideo(item)
                     }
                     when {
                         shortsSession != null && !settings -> ShortsViewer(
-                            shortsSession!!, player, playback,
+                            shortsSession!!.let { if (it.fromFeed) shortsFeed.videos.ifEmpty { it.videos } else it.videos },
+                            shortsSession!!.start, inTab = shortsSession!!.fromFeed && current == Tab.SHORTS,
+                            player = player, playback = playback,
                             loading = resolving || player == null || playback.buffering,
                             failed = streamFailed || (playback.mediaId == selected?.url && playback.error),
                             favourites = favourites,
@@ -447,7 +465,12 @@ class MainActivity : ComponentActivity() {
                                 model.selection.value = item
                             },
                             onPrefetch = model::prefetch,
-                            onClose = ::closeShorts,
+                            onNearEnd = { if (shortsSession?.fromFeed == true) model.loadMoreShorts() },
+                            onClose = {
+                                val inTab = current == Tab.SHORTS
+                                closeShorts()
+                                if (inTab) tab = if (startTab == Tab.SHORTS.name) Tab.HOME.name else startTab
+                            },
                             onFavourite = { model.favourite(it) },
                             onShare = { item ->
                                 startActivity(Intent.createChooser(
@@ -468,6 +491,7 @@ class MainActivity : ComponentActivity() {
                                     recreate()
                                 }
                             },
+                            region = model.region.collectAsStateWithLifecycle().value, onRegion = model::setRegion,
                             autoplay = autoplay, onAutoplay = model::setAutoplay,
                             startTab = startTab, tabs = Tab.entries.map { it.name to it.label }, onStartTab = model::setStartTab,
                             sections = model.sections.collectAsStateWithLifecycle().value, onSections = model::setSections,
@@ -535,6 +559,8 @@ class MainActivity : ComponentActivity() {
                                     category = model.category.collectAsStateWithLifecycle().value,
                                     categoryFeed = model.categoryFeed.collectAsStateWithLifecycle().value,
                                     onCategory = model::selectCategory,
+                                    homeSort = model.homeSort.collectAsStateWithLifecycle().value,
+                                    onHomeSort = model::setHomeSort,
                                     onRefresh = { model.refreshHome() },
                                     onOpen = open,
                                     onPlay = { item -> openVideo(item) },
@@ -586,8 +612,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun openShorts(videos: List<Video>, index: Int) {
-        model.shortsSession.value = ShortsSession(videos, index)
+    private fun openShorts(videos: List<Video>, index: Int, fromFeed: Boolean = false) {
+        model.shortsSession.value = ShortsSession(videos, index, fromFeed)
         model.details.value = null
         model.selection.value = videos[index]
     }
@@ -632,6 +658,8 @@ class MainActivity : ComponentActivity() {
         val suggestions by model.suggestions.collectAsStateWithLifecycle()
         var searchText by rememberSaveableValue(submittedQuery)
         var filter by rememberSaveableValue(0)
+        var sort by rememberSaveableValue(0)
+        var sortMenu by remember { mutableStateOf(false) }
         var focused by remember { mutableStateOf(false) }
         val keyboard = LocalSoftwareKeyboardController.current
         val focus = LocalFocusManager.current
@@ -701,18 +729,33 @@ class MainActivity : ComponentActivity() {
                     Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    Box {
+                        GreenChip("${stringResource(R.string.sort)}: ${stringResource(sortLabels[sort])}", sort != 0) { sortMenu = true }
+                        DropdownMenu(sortMenu, { sortMenu = false }) {
+                            sortLabels.forEachIndexed { index, label ->
+                                DropdownMenuItem({ Text(stringResource(label)) }, {
+                                    sort = index
+                                    sortMenu = false
+                                }, trailingIcon = { if (index == sort) Icon(Icons.Filled.Check, null, tint = Green) })
+                            }
+                        }
+                    }
                     listOf(R.string.all_results, R.string.videos_only, R.string.shorts).forEachIndexed { index, label ->
                         GreenChip(stringResource(label), filter == index) { filter = index }
                     }
                 }
             }
+            // Sorting by date or views needs a larger pool than one page, so fetch a few more pages first.
+            LaunchedEffect(sort, feed.videos.size, feed.hasMore, feed.loadingMore) {
+                if (sort != 0 && feed.hasMore && !feed.loadingMore && feed.videos.size in 1 until 60) model.loadMoreSearch()
+            }
             val shown = when (filter) {
                 1 -> feed.videos.filterNot(Video::shorts)
                 2 -> feed.videos.filter(Video::shorts)
                 else -> feed.videos
-            }
+            }.sortedBy(sort)
             val listState = rememberLazyListState()
-            LaunchedEffect(submittedQuery) { listState.scrollToItem(0) }
+            LaunchedEffect(submittedQuery, sort) { listState.scrollToItem(0) }
             // Endless scrolling: fetch the next page as the user approaches the end of the list.
             val nearEnd by remember {
                 derivedStateOf {
@@ -836,6 +879,9 @@ private fun PauseGlyph() {
     }
 }
 
+private val sortLabels = listOf(R.string.sort_relevance, R.string.sort_newest, R.string.sort_popular)
+private val homeSortLabels = listOf(R.string.sort_recommended, R.string.sort_newest, R.string.sort_popular)
+
 private val categoryLabels = listOf(
     R.string.chip_all, R.string.chip_music, R.string.chip_gaming, R.string.chip_live, R.string.chip_news,
     R.string.chip_sport, R.string.chip_podcasts, R.string.chip_movies, R.string.chip_cooking, R.string.chip_science
@@ -870,6 +916,8 @@ private fun HomeScreen(
     category: String,
     categoryFeed: Feed,
     onCategory: (String) -> Unit,
+    homeSort: Int,
+    onHomeSort: (Int) -> Unit,
     onRefresh: () -> Unit,
     onOpen: (Video) -> Unit,
     onPlay: (Video) -> Unit,
@@ -961,6 +1009,19 @@ private fun HomeScreen(
                 item(key = "chips") {
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        var sortMenu by remember { mutableStateOf(false) }
+                        Box {
+                            GreenChip(stringResource(homeSortLabels[homeSort]), homeSort != 0) { sortMenu = true }
+                            DropdownMenu(sortMenu, { sortMenu = false }) {
+                                homeSortLabels.forEachIndexed { index, label ->
+                                    DropdownMenuItem({ Text(stringResource(label)) }, {
+                                        sortMenu = false
+                                        onHomeSort(index)
+                                        if (category.isNotEmpty()) onCategory(category)
+                                    }, trailingIcon = { if (index == homeSort) Icon(Icons.Filled.Check, null, tint = Green) })
+                                }
+                            }
+                        }
                         labels.forEachIndexed { index, label ->
                             val query = if (index == 0) "" else label
                             GreenChip(label, category == query) { onCategory(query) }
@@ -1473,7 +1534,9 @@ private fun DirectLinkDialog(dismiss: () -> Unit, onOpen: (String, String) -> Un
 /** YouTube-style Shorts: full-height vertical pages, swipe up for the next one, tap to pause. */
 @Composable
 private fun ShortsViewer(
-    session: ShortsSession,
+    feed: List<Video>,
+    start: Int,
+    inTab: Boolean,
     player: Player?,
     playback: Playback,
     loading: Boolean,
@@ -1481,19 +1544,22 @@ private fun ShortsViewer(
     favourites: List<Video>,
     onPage: (Video) -> Unit,
     onPrefetch: (Video?) -> Unit,
+    onNearEnd: () -> Unit,
     onClose: () -> Unit,
     onFavourite: (Video) -> Unit,
     onShare: (Video) -> Unit,
     onChannel: (Video) -> Unit,
     onRetry: () -> Unit
 ) {
-    val videos = session.videos
-    val pager = rememberPagerState(initialPage = session.start.coerceIn(0, videos.lastIndex)) { videos.size }
-    LaunchedEffect(pager, videos) {
-        snapshotFlow { pager.settledPage }.collect { page ->
-            onPage(videos[page])
-            onPrefetch(videos.getOrNull(page + 1))
-            onPrefetch(videos.getOrNull(page + 2))
+    // The list can grow while scrolling (endless Shorts), so the pager always reads the latest one.
+    val latest by rememberUpdatedState(feed)
+    val pager = rememberPagerState(initialPage = start.coerceIn(0, feed.lastIndex.coerceAtLeast(0))) { latest.size }
+    LaunchedEffect(pager) {
+        snapshotFlow { pager.settledPage to latest.size }.collect { (page, size) ->
+            latest.getOrNull(page)?.let(onPage)
+            onPrefetch(latest.getOrNull(page + 1))
+            onPrefetch(latest.getOrNull(page + 2))
+            if (page >= size - 4) onNearEnd()
         }
     }
     var progress by remember { mutableFloatStateOf(0f) }
@@ -1506,8 +1572,8 @@ private fun ShortsViewer(
         }
     }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        VerticalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { videos[it].url }) { page ->
-            val video = videos[page]
+        VerticalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { latest[it].url }) { page ->
+            val video = latest.getOrNull(page) ?: return@VerticalPager
             val active = page == pager.settledPage
             val playing = active && player != null && playback.mediaId == video.url && !failed
             Box(Modifier.fillMaxSize()) {
@@ -1579,8 +1645,9 @@ private fun ShortsViewer(
             }
         }
         Row(Modifier.fillMaxWidth().statusBarsPadding().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back), tint = Color.White) }
-            Text(stringResource(R.string.shorts), color = Color.White, style = MaterialTheme.typography.titleLarge,
+            if (!inTab) IconButton(onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back), tint = Color.White) }
+            Text(stringResource(R.string.shorts), Modifier.padding(start = if (inTab) 12.dp else 0.dp),
+                color = Color.White, style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold)
         }
     }

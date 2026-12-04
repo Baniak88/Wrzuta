@@ -35,6 +35,8 @@ internal fun SettingsScreen(
     onTheme: (Int) -> Unit,
     language: String,
     onLanguage: (String) -> Unit,
+    region: String,
+    onRegion: (String) -> Unit,
     autoplay: Boolean,
     onAutoplay: (Boolean) -> Unit,
     startTab: String,
@@ -62,6 +64,17 @@ internal fun SettingsScreen(
                 SettingsCard(stringResource(R.string.language)) {
                     ChipRow(listOf(stringResource(R.string.system), "Polski", "English"),
                         tags.indexOf(language).coerceAtLeast(0)) { onLanguage(tags[it]) }
+                }
+            }
+            item {
+                SettingsCard(stringResource(R.string.region)) {
+                    Text(stringResource(R.string.region_hint), color = Muted, style = MaterialTheme.typography.bodySmall)
+                    val codes = listOf("") + regions
+                    val auto = stringResource(R.string.region_auto,
+                        android.content.res.Resources.getSystem().configuration.locales[0].displayCountry)
+                    ChipRow(codes.map { if (it.isEmpty()) auto else regionName(it) }, codes.indexOf(region).coerceAtLeast(0)) {
+                        onRegion(codes[it])
+                    }
                 }
             }
             item {
@@ -111,6 +124,14 @@ internal fun SettingsScreen(
         }
     }
 }
+
+/** Regions offered for trending, categories and search results. */
+private val regions = listOf("PL", "US", "GB", "DE", "FR", "IT", "ES", "NL", "UA", "CZ", "SK", "SE", "NO", "DK", "IE",
+    "AT", "CH", "BE", "PT", "CA", "AU", "BR", "MX", "IN", "JP", "KR", "TR")
+
+private fun regionName(code: String) = "${flag(code)} ${java.util.Locale("", code).displayCountry}"
+
+private fun flag(code: String) = code.map { String(Character.toChars(0x1F1E6 + (it - 'A'))) }.joinToString("")
 
 private fun <T> List<T>.move(index: Int, delta: Int): List<T> {
     val target = index + delta

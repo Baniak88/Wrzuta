@@ -15,6 +15,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -101,7 +103,8 @@ data class HomeSection(val id: String, val visible: Boolean = true) {
 }
 
 /** Shorts opened in the vertical viewer: the list being swiped and the first one shown. */
-data class ShortsSession(val videos: List<Video>, val start: Int)
+/** An open Shorts viewer; [fromFeed] sessions follow the live Shorts feed so it can grow while scrolling. */
+data class ShortsSession(val videos: List<Video>, val start: Int, val fromFeed: Boolean = false)
 
 data class Feed(
     val videos: List<Video> = emptyList(),
@@ -182,7 +185,12 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
     private var searchJob: kotlinx.coroutines.Job? = null
     private var uploadsJob: kotlinx.coroutines.Job? = null
 
+    val region = MutableStateFlow(preferences.getString("region", "").orEmpty())
+    /** Home order: 0 recommended (followed channels' new videos first), 1 newest, 2 most viewed. */
+    val homeSort = MutableStateFlow(preferences.getInt("home_sort", 0))
+
     init {
+        Catalog.configure(region.value)
         viewModelScope.launch {
             val cached = withContext(Dispatchers.IO) { FeedCache.read(homeCache) }
             if (cached.isNotEmpty() && home.value.videos.size <= 1) {
@@ -191,6 +199,24 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
             // Warm up YouTube extraction (player code, client keys) before the first tap.
             prefetch(cached.firstOrNull { !it.direct })
         }
+        refreshHome()
+    }
+
+    fun setRegion(code: String) {
+        preferences.edit().putString("region", code).apply()
+        region.value = code
+        Catalog.configure(code)
+        searchResults.clear()
+        categoryResults.clear()
+        suggestionCache.clear()
+        if (category.value.isNotEmpty()) selectCategory(category.value)
+        refreshHome()
+        refreshShorts()
+    }
+
+    fun setHomeSort(order: Int) {
+        preferences.edit().putInt("home_sort", order).apply()
+        homeSort.value = order
         refreshHome()
     }
 
@@ -224,14 +250,15 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
         categoryJob?.cancel()
         if (query.isEmpty()) return
         categoryResults.get(query)?.let {
-            categoryFeed.value = Feed(it)
+            categoryFeed.value = Feed(it.sortedBy(homeSort.value))
             return
         }
         categoryJob = viewModelScope.launch {
             categoryFeed.value = Feed(loading = true)
             categoryFeed.value = try {
-                val videos = withContext(Dispatchers.IO) { Catalog.searchPage(query).videos }
-                categoryResults.put(query, videos)
+                val found = withContext(Dispatchers.IO) { Catalog.searchPage(query).videos }
+                categoryResults.put(query, found)
+                val videos = found.sortedBy(homeSort.value)
                 prefetch(videos.firstOrNull())
                 Feed(videos)
             } catch (cancelled: CancellationException) {
@@ -326,11 +353,26 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
         theme.value = value
     }
 
+    private var homeRefreshedAt = 0L
+
+    fun refreshHomeIfStale() {
+        if (System.currentTimeMillis() - homeRefreshedAt > 10 * 60_000 && !home.value.loading) refreshHome()
+    }
+
     fun refreshHome() = viewModelScope.launch {
+        homeRefreshedAt = System.currentTimeMillis()
         val shown = home.value.videos.ifEmpty { listOf(Catalog.sample) }
         home.value = Feed(shown, loading = true)
         home.value = try {
-            val fresh = withContext(Dispatchers.IO) { Catalog.home().also { FeedCache.write(homeCache, it) } }
+            val fresh = withContext(Dispatchers.IO) {
+                // Trending for the region plus the newest uploads of followed channels, fetched together.
+                val channels = library.subscriptions().first().take(24)
+                val followed = async { followedUploads(channels.map(Subscription::url)) }
+                val trending = runCatching { Catalog.home() }
+                val newest = followed.await()
+                if (trending.isFailure && newest.isEmpty()) throw trending.exceptionOrNull()!!
+                homeOrder(newest, trending.getOrDefault(emptyList())).also { FeedCache.write(homeCache, it) }
+            }
             Feed((listOf(Catalog.sample) + fresh).distinctBy(Video::url))
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -341,11 +383,49 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
         home.value.videos.filterNot { it.direct }.take(3).forEach(::prefetch)
         if (shorts.value.videos.isEmpty() && !shortsRequested) refreshShorts()
     }
+    private suspend fun followedUploads(urls: List<String>): List<Video> = kotlinx.coroutines.coroutineScope {
+        val weekAgo = System.currentTimeMillis() - 14L * 24 * 3600 * 1000
+        urls.chunked(6).flatMap { group ->
+            group.map { url -> async(Dispatchers.IO) { runCatching { Catalog.latest(url).take(6) }.getOrDefault(emptyList()) } }
+                .awaitAll().flatten()
+        }.filter { (it.uploadedMillis() ?: 0) > weekAgo && !it.shorts }
+            .sortedByDescending { it.uploadedMillis() }
+    }
+
+    private fun homeOrder(followed: List<Video>, trending: List<Video>): List<Video> = when (homeSort.value) {
+        1 -> (followed + trending).distinctBy(Video::url).sortedBy(1)
+        2 -> (followed + trending).distinctBy(Video::url).sortedBy(2)
+        // Like YouTube's home: the newest videos from channels you follow first, then what is popular.
+        else -> (followed.take(8) + trending + followed.drop(8)).distinctBy(Video::url)
+    }
+
     fun refreshShorts(): kotlinx.coroutines.Job {
         shortsRequested = true
         val local = java.util.Locale.getDefault().language
         val queries = listOfNotNull("#shorts", if (local == "pl") "#shorts polska" else null, "shorts", "#short")
-        return load(shorts) { Catalog.shorts(queries) }
+        moreShorts.clear()
+        moreShorts.addAll(listOf("#shorts viral", "#shorts funny", "#shorts music", "#shorts gaming", "#shorts sport",
+            "#shorts food", "#shorts dance", "#shorts animals", "#shorts comedy", "#shorts life hacks").shuffled())
+        return load(shorts) { Catalog.shorts(queries).shuffled() }
+    }
+
+    private val moreShorts = ArrayDeque<String>()
+    private var moreShortsJob: kotlinx.coroutines.Job? = null
+
+    /** Endless Shorts: when the viewer nears the end, fetch another batch from a new topic. */
+    fun loadMoreShorts() {
+        if (moreShortsJob?.isActive == true || shorts.value.loading) return
+        val query = moreShorts.removeFirstOrNull() ?: return
+        moreShortsJob = viewModelScope.launch {
+            shorts.value = shorts.value.copy(loadingMore = true)
+            val found = withContext(Dispatchers.IO) {
+                runCatching { Catalog.shorts(listOf(query), wanted = 16) }.getOrDefault(emptyList())
+            }
+            shorts.value = shorts.value.copy(
+                videos = (shorts.value.videos + found.shuffled()).distinctBy(Video::url),
+                loadingMore = false, hasMore = moreShorts.isNotEmpty()
+            )
+        }
     }
 
     fun searchFor(text: String) {

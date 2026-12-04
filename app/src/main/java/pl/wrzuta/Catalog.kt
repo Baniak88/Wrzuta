@@ -110,10 +110,63 @@ internal object Catalog {
 
     fun streamExtractor(url: String) = service.getStreamExtractor(url).apply { fetchPage() }
 
+    /** Content region for trending, search and categories; blank follows the phone's country. */
+    fun configure(country: String) {
+        val locale = Locale.getDefault()
+        // The app language may be overridden, so "automatic" uses the phone's own country.
+        val device = runCatching { android.content.res.Resources.getSystem().configuration.locales[0].country }.getOrNull()
+        val code = country.ifBlank { device?.ifBlank { null } ?: locale.country }.uppercase(Locale.ROOT)
+        val localization = org.schabi.newpipe.extractor.localization.Localization.fromLocale(locale)
+        if (code.length == 2) {
+            NewPipe.setupLocalization(localization, org.schabi.newpipe.extractor.localization.ContentCountry(code))
+        } else NewPipe.setupLocalization(localization)
+    }
+
+    /** Newest uploads of a channel from its lightweight feed, falling back to the channel page. */
+    fun latest(url: String): List<Video> = try {
+        val feed = service.getFeedExtractor(url) ?: error("No feed")
+        feed.fetchPage()
+        feed.initialPage.items.filterIsInstance<StreamInfoItem>().map { it.video() }
+    } catch (error: InterruptedException) {
+        throw error
+    } catch (_: Exception) {
+        uploads(url)
+    }
+
+    /**
+     * Popular videos for the content region. YouTube has been retiring its trending page, so when the
+     * default kiosk fails or comes back empty the other kiosks are tried, and finally a search.
+     */
     fun home(): List<Video> {
-        val extractor = service.kioskList.defaultKioskExtractor
-        extractor.fetchPage()
-        return extractor.initialPage.items.filterIsInstance<StreamInfoItem>().map { it.video() }
+        val kiosks = service.kioskList
+        val ids = (listOf(kiosks.defaultKioskId) + kiosks.availableKiosks).distinct()
+        val found = LinkedHashMap<String, Video>()
+        var lastError: Exception? = null
+        for (id in ids) {
+            if (found.size >= 30) break
+            try {
+                val extractor = kiosks.getExtractorById(id, null)
+                extractor.fetchPage()
+                extractor.initialPage.items.filterIsInstance<StreamInfoItem>()
+                    .forEach { item -> item.video().let { found.putIfAbsent(it.url, it) } }
+            } catch (error: InterruptedException) {
+                throw error
+            } catch (error: Exception) {
+                lastError = error
+            }
+        }
+        if (found.size < 10) {
+            val term = if (Locale.getDefault().language == "pl") "nowości" else "new videos"
+            try {
+                searchPage(term).videos.forEach { found.putIfAbsent(it.url, it) }
+            } catch (error: InterruptedException) {
+                throw error
+            } catch (error: Exception) {
+                lastError = error
+            }
+        }
+        if (found.isEmpty() && lastError != null) throw lastError
+        return found.values.toList()
     }
 
     fun search(query: String, shorts: Boolean = false): List<Video> {
