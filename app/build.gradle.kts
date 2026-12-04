@@ -11,9 +11,21 @@ android {
         applicationId = "pl.wrzuta"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
-        versionName = "1.9"
+        versionCode = 11
+        versionName = "1.10"
     }
+    // A fixed key from the WRZUTA_KEYSTORE secret keeps every CI-built APK installable as an update.
+    // Without it (local builds) Android's per-machine debug key is used.
+    val keystore = System.getenv("WRZUTA_KEYSTORE")?.let(::file)?.takeIf { it.exists() }
+    val wrzutaSigning = keystore?.let { store ->
+        signingConfigs.create("wrzuta") {
+            storeFile = store
+            storePassword = System.getenv("WRZUTA_KEYSTORE_PASSWORD")
+            keyAlias = "wrzuta"
+            keyPassword = System.getenv("WRZUTA_KEYSTORE_PASSWORD")
+        }
+    }
+    buildTypes.getByName("debug") { wrzutaSigning?.let { signingConfig = it } }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

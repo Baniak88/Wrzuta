@@ -21,8 +21,27 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - name: Prepare signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.WRZUTA_KEYSTORE }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/wrzuta.jks"
+            echo "WRZUTA_KEYSTORE=$RUNNER_TEMP/wrzuta.jks" >> "$GITHUB_ENV"
+          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            echo "::error::Add the WRZUTA_KEYSTORE and WRZUTA_KEYSTORE_PASSWORD secrets: releases must use the fixed key so they install as updates."
+            exit 1
+          else
+            echo "::warning::No WRZUTA_KEYSTORE secret; this APK uses a one-off debug key and will not update an installed Wrzuta."
+          fi
       - name: Lint, test and build
+        env:
+          WRZUTA_KEYSTORE_PASSWORD: ${{ secrets.WRZUTA_KEYSTORE_PASSWORD }}
         run: ./gradlew --no-daemon lintDebug testDebugUnitTest assembleDebug
+      - name: Check APK signature
+        if: env.WRZUTA_KEYSTORE != ''
+        run: |
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | grep -i "certificate DN"
       - name: Package corresponding source
         run: |
           mkdir -p source
