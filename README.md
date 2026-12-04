@@ -1,0 +1,79 @@
+# Wrzuta
+
+Wrzuta is a native Android video discovery and playback app. Search YouTube’s public catalogue, browse Shorts, follow channels locally and save videos. Play the included Creative Commons film or an authorized HTTPS media URL in the native player. YouTube films and Shorts play in Media3 using stream metadata from NewPipe Extractor.
+
+## Install and build
+
+Download `Wrzuta-<version>.apk` (for example `Wrzuta-1.7.apk`) from [GitHub Releases](https://github.com/Baniak88/Wrzuta/releases) and open it on an Android 8.0 or newer device. Android may ask you to allow the app you used to open the APK to install it. From 1.10 on, release APKs are signed with one fixed key (the `WRZUTA_KEYSTORE` and `WRZUTA_KEYSTORE_PASSWORD` repository secrets), so each new version installs as an update. Versions up to 1.9 were signed with a different key on every build: uninstall them once before installing 1.10.
+
+Install JDK 17 or 21, Android SDK Platform 35 and Build Tools 35.0.0. Set `ANDROID_HOME` or put `sdk.dir` in an untracked `local.properties` file. Then run:
+
+```sh
+./gradlew --no-daemon lintDebug testDebugUnitTest assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+The repository pins Gradle 8.11.1, Android Gradle Plugin 8.9.3, Kotlin 2.1.21, Compose BOM 2025.05.01, Media3 1.7.1, Room 2.7.2 and NewPipe Extractor v0.27.1.
+
+## What's new in 1.10
+
+- The Shorts tab opens straight into the vertical viewer, as in the YouTube app. It keeps loading new shorts as you swipe, so the feed does not end.
+- Home shows new uploads from the channels you follow first, then what is popular. It refreshes when you come back to the app after 10 minutes. A chip at the start of the category row sorts home by Recommended, Newest or Most viewed.
+- Search results have a Sort menu: Relevance, Newest or Most viewed. The sort applies to the results loaded so far, so the app loads a few more pages first.
+- Settings has a Region option. Trending, categories, Shorts and search follow the chosen country, or the phone's country on Automatic.
+- If YouTube's trending page is unavailable, home falls back to other popular lists.
+- The APK is signed with a fixed key, so new versions install over old ones. Remove a version older than 1.10 once before installing.
+
+## What's new in 1.9
+
+- Shorts play like in the YouTube app: a full-height vertical viewer where a swipe up or down moves to the next or previous short. Each short plays on its own and loops. Tap to pause, and use the side buttons to save or share. The channel name opens the channel, and the next two shorts are prepared in advance.
+- The player's bottom bar fades into the picture instead of sitting on a solid band.
+- Faster loading: the search for the typed text starts while suggestions are shown, the first three home videos are prepared, and a tap on a video that is already being prepared waits for that work instead of starting it again.
+- Upload dates show as relative time in the app's language (for example "2 tyg. temu") instead of raw dates or English text.
+- A followed channel shows a compact "Following" button, so the channel name has room.
+
+## What's new in 1.8
+
+- The home screen follows the YouTube app: a Wrzuta app bar with link, search and settings, category chips (All, Music, Gaming, Live, News, Sports, Podcasts, Movies, Cooking, Science), and a feed of full-width videos. The Shorts, Continue watching and channel shelves sit between the feed's videos. Sections placed after the feed in Settings appear between its videos. The banner, poster carousel and "Paste & play" card are off by default and can be turned on.
+- Live streams carry a red LIVE badge.
+- The Shorts tab collects shorts from several searches and also counts uploads up to 3 minutes long, because YouTube no longer marks every short in search results. An empty list offers Retry.
+- The player shows working ⏮ ⏭ buttons: ⏭ plays the first "Up next" video, ⏮ restarts the video or, within its first 3 seconds, returns to the previously watched one.
+- During playback the title bar and controls hide 3 seconds after the last touch, in full screen and on the watch page.
+
+## What's new in 1.7
+
+- New launcher icon: a white "W" with a play mark on the Wrzuta green.
+- The home banner rotates through the first five films with sharper artwork and page dots. A solid bar appears behind the status bar when the page scrolls.
+- Settings is now a full page: theme, app language (system, Polski, English), autoplay, start screen, and the home screen layout. Each home section can be hidden or moved up and down.
+- Watching works like the YouTube app. Back or a swipe down on the video minimizes it to a mini player that keeps showing the picture, with a progress line. Tapping the mini player reopens the watch page. A swipe up on the video opens full screen, and a swipe down in full screen leaves it.
+- Card titles are no longer clipped at the left edge.
+
+## What's new in 1.6
+
+- Faster YouTube playback: progressive files download in short range requests, which YouTube serves at full speed, and playback starts after half a second of buffer. Extraction is warmed up at launch from the cached home feed, and the first two search results are resolved in advance.
+- Real quality choice (144p–1080p) for YouTube videos without an adaptive stream; playback continues from the same position. Videos start in 720p when available.
+- Full-screen player: wide videos turn to landscape, and turning the phone opens full screen. Double-tap left or right seeks 10 s, swiping on the left changes brightness and on the right changes volume. A settings menu holds quality, captions, speed, audio track, fill screen, brightness, black screen, touch lock and background audio. A next button plays the first "Up next" video, and the player's full-screen button works in both directions.
+
+## What's new in 1.5
+
+- New dark look with a green accent: a full-bleed hero with **Play**, **Add** and **Info**, a dismissible "Paste & play" card, poster carousels with **See all**, round "Continue watching" artwork, popular channel avatars and a Shorts row. The light theme is still available in Settings.
+- YouTube-style search: live suggestions while typing, saved recent searches, endless scrolling through result pages, and All / Videos / Shorts filters.
+- YouTube-style watch page: views, upload date, likes, the channel with its avatar and a Follow button, an expandable description, and **Up next** related videos with autoplay.
+- Faster loading: the home feed is cached on the device and shown immediately at launch, the hero and the next autoplay video are resolved in advance, recently resolved streams and suggestions are reused, and HTTP connections are kept alive between requests.
+
+## Playback and catalogue
+
+- **Discover** shows an included starter film and the upstream public feed. **Search** and **Shorts** use NewPipe Extractor. Shorts are drawn from items marked as short-form by the upstream catalogue. If a request fails, Wrzuta offers a retry and keeps the starter film available.
+- **Open link** accepts YouTube video and Shorts URLs, plus HTTPS progressive media, HLS and DASH with a recognizable file extension. Adaptive streams can expose multiple video qualities. Captions come from the stream or an optional HTTPS WebVTT URL. Codec, DRM, quality and caption availability depend on the device and the source.
+- The full-screen player has speed, brightness, picture-in-picture, an AMOLED black overlay and touch lock. Tap the player to reveal the controls. Use **Minimize** for the in-app mini-player. Use **PiP** or go Home while playing for system picture-in-picture on supported devices. Use **Background audio** to keep listening after leaving the app or locking the screen. Media3 owns the session and system media controls.
+- Room stores viewing history, favourites and followed channels on the device. Theme follows the system by default and can be overridden in Settings. English and Polish follow Android’s language settings, including per-app language on Android 13 and later.
+
+Use content in accordance with the provider’s terms and applicable rights. YouTube catalogue and stream availability can vary by region, upstream changes and content restrictions. Wrzuta resolves public streams through NewPipe Extractor and offers retry when a stream is unavailable. It does not require users to enter Google credentials and does not promise every video or format. [YouTube Terms of Service](https://www.youtube.com/t/terms)
+
+## License and credits
+
+Wrzuta is distributed under GPL-3.0-or-later. See [LICENSE](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md). Source for each CI-built APK is available from the commit associated with its workflow run and in the corresponding source artifact.
+
+## Device verification
+
+Device coverage to complete includes background and lock-screen controls, audio focus and headphone removal, picture-in-picture entry and return, stream variant selection, captions, full-screen brightness restoration, touch-lock recovery and live catalogue availability in the target region. Also verify the two languages, theme switching and Room data persistence across process restarts.
