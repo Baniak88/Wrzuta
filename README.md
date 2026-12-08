@@ -19,6 +19,7 @@ The repository pins Gradle 8.11.1, Android Gradle Plugin 8.9.3, Kotlin 2.1.21, C
 
 - Captions are easy to read: white text with a shadow on a soft dark box, at a fixed size, so they are no longer huge in portrait full screen. Caption tracks show language names such as "English (auto-generated)" instead of codes, and duplicates are gone. Captions start off, as on YouTube, and the language you choose carries over to the next videos.
 - Quality offers every resolution YouTube has, up to 1440p, plus Auto. Before, the list could stop at 480p. Choosing a quality now switches the stream, and later videos start at the same quality.
+- YouTube comments are on the watch page, under the description. The card shows the top comment; tapping it opens all comments in a panel that loads more as you scroll, with likes, replies, pinned comments and the creator's heart. Comments load after the video starts, so they never slow playback down.
 - The watch page uses the whole screen without the bottom bar. A minimize arrow appears together with the player controls. The description card shows views and the date in bold and skips empty lines.
 
 ## What's new in 1.10
