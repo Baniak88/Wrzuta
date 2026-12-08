@@ -202,6 +202,54 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
         refreshHome()
     }
 
+    /** Comments of the video on the watch page, loaded after the stream so playback starts first. */
+    val comments = MutableStateFlow(CommentFeed())
+    private var nextComments: (() -> CommentPage)? = null
+    private var commentsJob: kotlinx.coroutines.Job? = null
+
+    fun loadComments(video: Video?) {
+        if (video == null || video.direct) {
+            commentsJob?.cancel()
+            comments.value = CommentFeed()
+            return
+        }
+        val current = comments.value
+        if (current.url == video.url && !current.failed) return
+        commentsJob?.cancel()
+        nextComments = null
+        comments.value = CommentFeed(video.url, loading = true)
+        commentsJob = viewModelScope.launch {
+            comments.value = try {
+                val page = withContext(Dispatchers.IO) { YouTubeComments.first(video.url) }
+                nextComments = page.next
+                CommentFeed(video.url, page.comments, disabled = page.disabled, hasMore = page.next != null)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                CommentFeed(video.url, failed = true)
+            }
+        }
+    }
+
+    fun loadMoreComments() {
+        val next = nextComments ?: return
+        val current = comments.value
+        if (current.loadingMore || commentsJob?.isActive == true) return
+        comments.value = current.copy(loadingMore = true)
+        commentsJob = viewModelScope.launch {
+            comments.value = try {
+                val page = withContext(Dispatchers.IO) { next() }
+                nextComments = page.next
+                comments.value.copy(comments = comments.value.comments + page.comments, loadingMore = false,
+                    hasMore = page.next != null)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                comments.value.copy(loadingMore = false)
+            }
+        }
+    }
+
     fun setRegion(code: String) {
         preferences.edit().putString("region", code).apply()
         region.value = code

@@ -519,6 +519,9 @@ class MainActivity : ComponentActivity() {
                         )
                         video != null -> VideoDetails(
                             video, details, favourites.any { it.url == video.url },
+                            comments = model.comments.collectAsStateWithLifecycle().value,
+                            onLoadComments = { model.loadComments(video) },
+                            onMoreComments = model::loadMoreComments,
                             subscriptions.any { it.url == video.channelUrl },
                             player = player?.takeIf { playback.mediaId == video.url },
                             playback = playback,
@@ -1379,6 +1382,9 @@ private fun VideoDetails(
     video: Video,
     info: VideoDetailsInfo?,
     favourite: Boolean,
+    comments: CommentFeed,
+    onLoadComments: () -> Unit,
+    onMoreComments: () -> Unit,
     subscribed: Boolean,
     player: Player?,
     playback: Playback,
@@ -1402,6 +1408,10 @@ private fun VideoDetails(
     var expanded by remember(video.url) { mutableStateOf(false) }
     var hint by remember { mutableStateOf("") }
     var controls by remember { mutableStateOf(true) }
+    var showComments by remember(video.url) { mutableStateOf(false) }
+    // Comments wait until the details (and so the stream) have arrived, so they never slow playback down.
+    LaunchedEffect(video.url, info != null) { if (info != null || video.direct) onLoadComments() }
+    if (showComments) CommentsSheet(comments.takeIf { it.url == video.url } ?: CommentFeed(), onMoreComments) { showComments = false }
     val seekLabel = stringResource(R.string.seek_seconds)
     val nextAction by rememberUpdatedState(onNext)
     val previousAction by rememberUpdatedState(onPrevious)
@@ -1523,6 +1533,10 @@ private fun VideoDetails(
                             Modifier.padding(top = 6.dp), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
                     }
                 }
+            }
+            if (!video.direct && info != null) item(key = "comments") {
+                CommentsTeaser(comments.takeIf { it.url == video.url } ?: CommentFeed(loading = true),
+                    onOpen = { showComments = true }, onRetry = onLoadComments)
             }
             val related = info?.related.orEmpty()
             if (related.isNotEmpty()) {

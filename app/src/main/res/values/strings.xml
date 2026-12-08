@@ -121,4 +121,12 @@
     <string name="sort_popular">Most viewed</string>
     <string name="sort_recommended">Recommended</string>
     <string name="auto_generated">auto-generated</string>
+    <string name="comments">Comments</string>
+    <string name="comments_off">Comments are turned off.</string>
+    <string name="comments_failed">Comments could not be loaded. Tap to try again.</string>
+    <string name="no_comments">No comments yet.</string>
+    <plurals name="replies">
+        <item quantity="one">%d reply</item>
+        <item quantity="other">%d replies</item>
+    </plurals>
 </resources>

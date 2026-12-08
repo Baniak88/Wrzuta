@@ -121,4 +121,14 @@
     <string name="sort_popular">Najpopularniejsze</string>
     <string name="sort_recommended">Polecane</string>
     <string name="auto_generated">automatyczne</string>
+    <string name="comments">Komentarze</string>
+    <string name="comments_off">Komentarze są wyłączone.</string>
+    <string name="comments_failed">Nie udało się wczytać komentarzy. Dotknij, aby spróbować ponownie.</string>
+    <string name="no_comments">Brak komentarzy.</string>
+    <plurals name="replies">
+        <item quantity="one">%d odpowiedź</item>
+        <item quantity="few">%d odpowiedzi</item>
+        <item quantity="many">%d odpowiedzi</item>
+        <item quantity="other">%d odpowiedzi</item>
+    </plurals>
 </resources>
