@@ -44,7 +44,7 @@ class HomeSectionTest {
     @org.junit.Test
     fun decodesHtmlEntitiesInSuggestions() {
         org.junit.Assert.assertEquals("mgła live", decodeEntities("mg&#322;a live"))
-        org.junit.Assert.assertEquals("Żółć & \"x\" ś", decodeEntities("&#381;&#xF3;&#322;&#263; &amp; &quot;x&quot; &#x15b;"))
+        org.junit.Assert.assertEquals("Żółć & \"x\" ś", decodeEntities("&#379;&#xF3;&#322;&#263; &amp; &quot;x&quot; &#x15b;"))
         org.junit.Assert.assertEquals("a &unknown; b", decodeEntities("a &unknown; b"))
     }
 }
