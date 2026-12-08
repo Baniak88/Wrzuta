@@ -15,6 +15,11 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 The repository pins Gradle 8.11.1, Android Gradle Plugin 8.9.3, Kotlin 2.1.21, Compose BOM 2025.05.01, Media3 1.7.1, Room 2.7.2 and NewPipe Extractor v0.27.1.
 
+## What's new in 1.14
+
+- The player's centre buttons (previous, -10 s, play, +10 s, next) scale with the player, so they no longer fill the small player on the watch page. They keep full size in full screen.
+- Leaving the app while a video plays no longer shows "Picture-in-picture is unavailable" on phones without it; the sound keeps playing. The message appears only when you tap the picture-in-picture button.
+
 ## What's new in 1.13
 
 Version 1.13 has the same changes as 1.12, which was published without an APK.
