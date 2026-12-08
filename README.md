@@ -18,6 +18,7 @@ The repository pins Gradle 8.11.1, Android Gradle Plugin 8.9.3, Kotlin 2.1.21, C
 ## What's new in 1.12
 
 - Playback settings open as a YouTube-style panel from the bottom of the screen. It lists Quality, Captions, Speed and Audio with the current value on the right, and each option opens its own page with a check next to the active choice and HD/2K tags. The player's own gear button opens the same panel, and the full-screen top bar uses icons for picture-in-picture and settings.
+- Search suggestions show Polish letters properly ("mgła" instead of "mg&#322;a").
 - Better sound: the app plays YouTube's Opus audio (about 160 kbps) from the original-language track, and falls back to AAC. Videos start with separate video and Opus audio at up to 720p. Auto, the adaptive stream, is still available in Quality.
 
 ## What's new in 1.11

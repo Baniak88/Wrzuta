@@ -218,8 +218,10 @@ internal object Catalog {
             result.nextPage?.let { next -> { morePages(extractor, next) } })
     }
 
+    /** YouTube sends suggestions with HTML entities ("mg&#322;a"), so they are decoded to plain text ("mgła"). */
     fun suggestions(query: String): List<String> =
-        service.suggestionExtractor.suggestionList(query).orEmpty().take(8)
+        service.suggestionExtractor.suggestionList(query).orEmpty().map(::decodeEntities)
+            .filter(String::isNotBlank).distinct().take(8)
 
     fun uploads(url: String): List<Video> {
         val channel = service.getChannelExtractor(url)
@@ -254,3 +256,21 @@ internal fun uploadedLabel(epochMillis: Long?, text: String?): String =
 
 internal fun List<Image>.bestImage(minWidth: Int): String =
     (firstOrNull { it.width >= minWidth } ?: lastOrNull())?.url.orEmpty()
+
+private val entityPattern = Regex("&(#[0-9]+|#[xX][0-9a-fA-F]+|amp|lt|gt|quot|apos|nbsp);")
+
+/** Decodes the HTML character references that appear in YouTube's plain-text responses. */
+internal fun decodeEntities(text: String): String = entityPattern.replace(text) { match ->
+    when (val name = match.groupValues[1]) {
+        "amp" -> "&"
+        "lt" -> "<"
+        "gt" -> ">"
+        "quot" -> "\""
+        "apos" -> "'"
+        "nbsp" -> " "
+        else -> {
+            val code = if (name[1] == 'x' || name[1] == 'X') name.drop(2).toIntOrNull(16) else name.drop(1).toIntOrNull()
+            code?.takeIf(Character::isValidCodePoint)?.let { String(Character.toChars(it)) } ?: match.value
+        }
+    }
+}
