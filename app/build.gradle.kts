@@ -11,8 +11,8 @@ android {
         applicationId = "pl.wrzuta"
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
-        versionName = "1.10"
+        versionCode = 12
+        versionName = "1.11"
     }
     // A fixed key from the WRZUTA_KEYSTORE secret keeps every CI-built APK installable as an update.
     // Without it (local builds) Android's per-machine debug key is used.

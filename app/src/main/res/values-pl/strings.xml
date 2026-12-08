@@ -120,4 +120,5 @@
     <string name="sort_newest">Najnowsze</string>
     <string name="sort_popular">Najpopularniejsze</string>
     <string name="sort_recommended">Polecane</string>
+    <string name="auto_generated">automatyczne</string>
 </resources>

@@ -39,6 +39,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
@@ -191,10 +192,18 @@ class MainActivity : ComponentActivity() {
             MediaItem.SubtitleConfiguration.Builder(caption.url.toUri())
                 .setMimeType(MimeTypes.TEXT_VTT)
                 .setLanguage(caption.language.takeIf(String::isNotBlank))
+                .setLabel(caption.language.takeIf(String::isNotBlank)?.let { tag ->
+                    val locale = java.util.Locale.forLanguageTag(tag)
+                    val name = locale.getDisplayName(locale).replaceFirstChar { it.titlecase(locale) }
+                    if (caption.auto) "$name (${getString(R.string.auto_generated)})" else name
+                })
                 .setSelectionFlags(if (caption.language.isBlank()) androidx.media3.common.C.SELECTION_FLAG_DEFAULT else 0)
                 .build()
         }
         item.setSubtitleConfigurations(subtitles)
+        // A caption file added to a direct link is meant to be shown; YouTube captions start off.
+        if (source.captions.any { it.language.isBlank() }) player.trackSelectionParameters =
+            player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, false).build()
         player.setMediaItem(item.build(), position)
         player.prepare()
         player.play()
@@ -249,6 +258,7 @@ class MainActivity : ComponentActivity() {
             var seeAll by rememberSaveableValue("")
             var shortLoaded by remember { mutableStateOf(false) }
             var shortsEntry by remember { mutableIntStateOf(0) }
+            var preferredQuality by rememberSaveableValue("")
             val selected by model.selection.collectAsStateWithLifecycle()
             val details by model.details.collectAsStateWithLifecycle()
             val autoplay by model.autoplay.collectAsStateWithLifecycle()
@@ -276,8 +286,15 @@ class MainActivity : ComponentActivity() {
                 }
                 resolving = true
                 try {
-                    val source = if (video.direct) directSource(video)
+                    val resolved = if (video.direct) directSource(video)
                     else withContext(Dispatchers.IO) { youtubeStreams(video.url, attempt) }
+                    // The quality picked last time carries over to the next videos (nearest one not above it).
+                    val wanted = preferredQuality.substringBefore('p').toIntOrNull()
+                    val source = if (attempt == 0 && wanted != null && !video.shorts) resolved.qualities
+                        .filter { (it.label.substringBefore('p').toIntOrNull() ?: Int.MAX_VALUE) <= wanted }
+                        .maxByOrNull { it.label.substringBefore('p').toIntOrNull() ?: 0 }
+                        ?.copy(qualities = resolved.qualities) ?: resolved
+                    else resolved
                     model.details.value = source.details
                     play(video, source, session, position)
                     currentSource = video.url to source
@@ -370,12 +387,13 @@ class MainActivity : ComponentActivity() {
             }
             val quality = currentSource?.takeIf { (url, _) -> url == selected?.url && url == playback.mediaId }
                 ?.second?.takeIf { it.qualities.size > 1 }?.let { source ->
-                    QualityChoice(source.qualities.map(PlaybackSource::label),
+                    QualityChoice(source.qualities.map { it.label.ifBlank { getString(R.string.automatic) } },
                         source.qualities.indexOfFirst { it.label == source.label }) { index ->
                         val video = selected
                         val session = player
                         if (video != null && session != null) {
                             val chosen = source.qualities[index].copy(qualities = source.qualities)
+                            preferredQuality = chosen.label
                             play(video, chosen, session, session.currentPosition)
                             currentSource = video.url to chosen
                         }
@@ -429,7 +447,8 @@ class MainActivity : ComponentActivity() {
                                 } else fullscreen = true
                             })
                         }
-                        BottomNavigation(current) { item ->
+                        // The watch page uses the whole screen, as in the YouTube app.
+                        if (selected == null || shortsSession != null || settings) BottomNavigation(current) { item ->
                             if (shortsSession != null) closeShorts()
                             if (item == Tab.SHORTS) shortsEntry++
                             tab = item.name
@@ -839,7 +858,13 @@ private fun MiniPlayer(player: Player, playback: Playback, onOpen: () -> Unit) {
             Row(Modifier.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 // The picture keeps playing in the mini player, as in the YouTube app.
                 AndroidView(
-                    factory = { context -> PlayerView(context).apply { useController = false; this.player = player } },
+                    factory = { context ->
+                        PlayerView(context).apply {
+                            useController = false
+                            subtitleView?.visibility = android.view.View.GONE
+                            this.player = player
+                        }
+                    },
                     modifier = Modifier.width(96.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)).background(Color.Black),
                     update = { if (it.player !== player) it.player = player },
                     onRelease = { it.player = null }
@@ -1376,6 +1401,7 @@ private fun VideoDetails(
 ) {
     var expanded by remember(video.url) { mutableStateOf(false) }
     var hint by remember { mutableStateOf("") }
+    var controls by remember { mutableStateOf(true) }
     val seekLabel = stringResource(R.string.seek_seconds)
     val nextAction by rememberUpdatedState(onNext)
     val previousAction by rememberUpdatedState(onPrevious)
@@ -1396,6 +1422,8 @@ private fun VideoDetails(
                         keepScreenOn = true
                         controllerShowTimeoutMs = 3000
                         fadeControllerBars()
+                        styleSubtitles(14f)
+                        setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { controls = it == android.view.View.VISIBLE })
                         setFullscreenButtonClickListener { onFullscreen() }
                         // YouTube watch page: swipe the video down to minimize, up for full screen.
                         installGestures(player, seekLabel, { hint = it }, onSwipeDown = onBack, onSwipeUp = onFullscreen)
@@ -1410,9 +1438,13 @@ private fun VideoDetails(
                 hint, Modifier.align(Alignment.Center).clip(RoundedCornerShape(20.dp)).background(Color.Black.copy(alpha = .65f))
                     .padding(horizontal = 16.dp, vertical = 8.dp), color = Color.White, fontWeight = FontWeight.Bold
             )
-            IconButton(onBack, Modifier.align(Alignment.TopStart).padding(4.dp)
-                .clip(CircleShape).background(Color.Black.copy(alpha = .45f))) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back), tint = Color.White)
+            // Like YouTube: a minimize chevron that comes and goes with the player controls.
+            androidx.compose.animation.AnimatedVisibility(controls || player == null || failed,
+                Modifier.align(Alignment.TopStart), enter = androidx.compose.animation.fadeIn(),
+                exit = androidx.compose.animation.fadeOut()) {
+                IconButton(onBack, Modifier.padding(4.dp)) {
+                    Icon(Icons.Filled.KeyboardArrowDown, stringResource(R.string.minimize), Modifier.size(30.dp), tint = Color.White)
+                }
             }
         }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
@@ -1476,7 +1508,16 @@ private fun VideoDetails(
                     shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     onClick = { expanded = !expanded }) {
                     Column(Modifier.padding(14.dp)) {
-                        Text(description, style = MaterialTheme.typography.bodyMedium,
+                        val stats = listOfNotNull(
+                            viewsLabel(info?.views?.takeIf { it >= 0 } ?: video.views).ifBlank { null },
+                            uploadedText(info?.uploaded?.ifBlank { null } ?: video.uploaded).ifBlank { null }
+                        ).joinToString("  ")
+                        if (stats.isNotBlank()) Text(stats, Modifier.padding(bottom = 4.dp), fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.bodyMedium)
+                        val shown = if (expanded) description
+                        else description.lines().map(String::trim).filter { it.isNotEmpty() && it.trim('.', '…').isNotEmpty() }
+                            .joinToString("\n")
+                        Text(shown, style = MaterialTheme.typography.bodyMedium,
                             maxLines = if (expanded) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis)
                         Text(stringResource(if (expanded) R.string.show_less else R.string.show_more),
                             Modifier.padding(top = 6.dp), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
@@ -1582,6 +1623,7 @@ private fun ShortsViewer(
                     factory = { context ->
                         PlayerView(context).apply {
                             useController = false
+                            styleSubtitles(15f)
                             setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
                             this.player = player
                         }

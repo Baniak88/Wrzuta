@@ -120,4 +120,5 @@
     <string name="sort_newest">Newest</string>
     <string name="sort_popular">Most viewed</string>
     <string name="sort_recommended">Recommended</string>
+    <string name="auto_generated">auto-generated</string>
 </resources>

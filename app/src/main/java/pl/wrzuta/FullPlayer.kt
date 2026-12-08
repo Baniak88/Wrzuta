@@ -259,6 +259,7 @@ internal fun FullPlayer(
                     controllerShowTimeoutMs = 3000
                     playerView = this
                     fadeControllerBars()
+                    styleSubtitles(18f)
                     // Double tap seeks, swipes on the left/right edge set brightness/volume,
                     // a swipe down in the middle leaves full screen as in the YouTube app.
                     installGestures(player, seekLabel, ::showHint, onSwipeDown = onClose, onSwipeUp = null) { left, delta ->
@@ -443,17 +444,29 @@ private fun PlaybackChoiceDialog(player: Player, playback: Playback, selected: I
 @Composable
 private fun whiteButtons() = ButtonDefaults.textButtonColors(contentColor = Color.White)
 
+/** "Polski", "English (automatyczne)" instead of raw codes such as "en". */
+private fun trackName(format: androidx.media3.common.Format): String? {
+    format.label?.takeIf(String::isNotBlank)?.let { return it }
+    val tag = format.language?.takeIf { it.isNotBlank() && it != "und" } ?: return null
+    val locale = java.util.Locale.forLanguageTag(tag)
+    return locale.getDisplayName(locale).replaceFirstChar { it.titlecase(locale) }
+}
+
 @Composable
 private fun TrackChoices(player: Player, tracks: Tracks, type: Int, done: () -> Unit) {
     val text = type == C.TRACK_TYPE_TEXT
     val choices = tracks.groups.filter { it.type == type }.flatMap { group ->
         (0 until group.length).filter(group::isTrackSupported).map { group to it }
-    }
+    }.distinctBy { (group, index) -> if (type == C.TRACK_TYPE_VIDEO) "$group$index" else trackName(group.getTrackFormat(index)) }
     fun setTrack(disabled: Boolean, override: TrackSelectionOverride? = null) {
         val builder = player.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(type)
             .setTrackTypeDisabled(type, disabled)
         override?.let(builder::setOverrideForType)
+        // The chosen caption language carries over to the next videos, as on YouTube.
+        if (text && !disabled) builder.setPreferredTextLanguage(
+            override?.let { it.mediaTrackGroup.getFormat(it.trackIndices.first()).language }
+                ?: java.util.Locale.getDefault().language)
         player.trackSelectionParameters = builder.build()
         done()
     }
@@ -466,7 +479,7 @@ private fun TrackChoices(player: Player, tracks: Tracks, type: Int, done: () -> 
         items(choices.size) { position ->
             val (group, index) = choices[position]
             val format = group.getTrackFormat(index)
-            val label = if (type != C.TRACK_TYPE_VIDEO) format.label ?: format.language
+            val label = if (type != C.TRACK_TYPE_VIDEO) trackName(format)
             else listOfNotNull(
                 format.height.takeIf { it > 0 }?.let { "${it}p" },
                 format.bitrate.takeIf { it > 0 }?.let { "${it / 1000} kbps" }
@@ -476,5 +489,22 @@ private fun TrackChoices(player: Player, tracks: Tracks, type: Int, done: () -> 
                 Text(if (group.isTrackSelected(index)) "✓ $name" else name)
             }
         }
+    }
+}
+
+/**
+ * Readable captions like YouTube's: white text with a shadow on a soft translucent box, at a fixed
+ * size. The default size grows with the view's height, which made them huge in portrait full screen.
+ */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+internal fun PlayerView.styleSubtitles(sizeSp: Float) {
+    subtitleView?.apply {
+        setApplyEmbeddedStyles(false)
+        setApplyEmbeddedFontSizes(false)
+        setStyle(androidx.media3.ui.CaptionStyleCompat(
+            android.graphics.Color.WHITE, 0xA6000000.toInt(), android.graphics.Color.TRANSPARENT,
+            androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW, android.graphics.Color.BLACK, null))
+        setFixedTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, sizeSp)
+        setBottomPaddingFraction(.06f)
     }
 }
