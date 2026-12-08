@@ -129,4 +129,5 @@
         <item quantity="one">%d reply</item>
         <item quantity="other">%d replies</item>
     </plurals>
+    <string name="normal_speed">Normal</string>
 </resources>

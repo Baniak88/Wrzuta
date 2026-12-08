@@ -121,9 +121,12 @@ private fun resolveStreams(id: String, attempt: Int): PlaybackSource {
         hls?.let { PlaybackSource(it, MediaKind.HLS, captions = captions, details = info) },
         dash?.let { PlaybackSource(it, MediaKind.DASH, captions = captions, details = info) }
     )
+    // Best sound YouTube offers: Opus (about 160 kbps, the format YouTube's own apps use) before AAC 128 kbps,
+    // always from the original-language track.
     val audio = optional { extractor.audioStreams }.orEmpty()
-        .filter { it.format == MediaFormat.M4A && it.progressiveUrl() != null }
-        .maxWithOrNull(compareBy({ it.audioTrackType == AudioTrackType.ORIGINAL }, { it.averageBitrate }))
+        .filter { it.format in listOf(MediaFormat.WEBMA_OPUS, MediaFormat.M4A) && it.progressiveUrl() != null }
+        .maxWithOrNull(compareBy({ it.audioTrackType == null || it.audioTrackType == AudioTrackType.ORIGINAL },
+            { it.format == MediaFormat.WEBMA_OPUS }, { it.averageBitrate }))
         ?.progressiveUrl()
     // Every resolution YouTube offers, not only what the adaptive manifest exposes (often capped at 480p):
     // H.264 where available, VP9 for the heights that only exist as WebM.
@@ -144,15 +147,20 @@ private fun resolveStreams(id: String, attempt: Int): PlaybackSource {
         .sortedByDescending { it.label.substringBefore('p').toIntOrNull() ?: 0 }
     // "Auto" (blank label) is the adaptive stream, which starts fastest and adapts to the connection.
     val choices = adaptive.take(1) + options
-    if (attempt == 0 && adaptive.isNotEmpty()) {
+    // Separate video + Opus audio sounds and looks better than the adaptive stream (AAC, often capped at
+    // 480p), so it is the default; Auto stays one tap away and is the fallback.
+    if (attempt == 0 && adaptive.isNotEmpty() && options.none { it.audioUrl != null }) {
         return adaptive.first().copy(qualities = choices).also { recentStreams.put(id, it) }
     }
     // Start like YouTube on a phone: 720p H.264 when available, otherwise the best lower quality.
     val preferred = options.firstOrNull { (it.label.substringBefore('p').toIntOrNull() ?: 0) <= 720 } ?: muxed
     val progressive = listOfNotNull(preferred, muxed?.takeIf { it !== preferred }) +
         options.filter { it !== preferred && it !== muxed }
-    val variants = adaptive.map { it.copy(qualities = choices) } + progressive.map { it.copy(qualities = choices) }
-    return chooseVariant(variants, attempt).also { recentStreams.put(id, it) }
+    val variants = if (progressive.firstOrNull()?.audioUrl != null)
+        listOf(progressive.first()) + adaptive + progressive.drop(1)
+    else adaptive + progressive
+    val labelled = variants.map { it.copy(qualities = choices) }
+    return chooseVariant(labelled, attempt).also { recentStreams.put(id, it) }
 }
 
 private fun details(extractor: StreamExtractor): VideoDetailsInfo {

@@ -131,4 +131,5 @@
         <item quantity="many">%d odpowiedzi</item>
         <item quantity="other">%d odpowiedzi</item>
     </plurals>
+    <string name="normal_speed">Normalna</string>
 </resources>

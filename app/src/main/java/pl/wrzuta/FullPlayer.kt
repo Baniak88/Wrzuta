@@ -11,6 +11,10 @@ import android.media.AudioManager
 import android.view.GestureDetector
 import android.view.MotionEvent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -260,6 +264,7 @@ internal fun FullPlayer(
                     playerView = this
                     fadeControllerBars()
                     styleSubtitles(18f)
+                    onSettingsButton { menu = true }
                     // Double tap seeks, swipes on the left/right edge set brightness/volume,
                     // a swipe down in the middle leaves full screen as in the YouTube app.
                     installGestures(player, seekLabel, ::showHint, onSwipeDown = onClose, onSwipeUp = null) { left, delta ->
@@ -319,36 +324,8 @@ internal fun FullPlayer(
                     IconButton(onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.minimize), tint = Color.White) }
                     Text(playback.title, Modifier.weight(1f), color = Color.White, maxLines = 1,
                         overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-                    TextButton(onPip, colors = whiteButtons()) { Text(stringResource(R.string.pip)) }
-                    Box {
-                        IconButton({ menu = true }) { Icon(Icons.Filled.Settings, stringResource(R.string.playback_settings), tint = Color.White) }
-                        DropdownMenu(menu, { menu = false }) {
-                            val options = listOf(R.string.quality, R.string.captions, R.string.speed, R.string.audio_track)
-                            options.forEach { option ->
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(option)) },
-                                    trailingIcon = {
-                                        when (option) {
-                                            R.string.quality -> qualityLabel(playback, quality)?.let { Text(it) }
-                                            R.string.speed -> Text("${playback.speed}×")
-                                        }
-                                    },
-                                    onClick = { menu = false; dialog = option }
-                                )
-                            }
-                            HorizontalDivider()
-                            DropdownMenuItem(text = { Text(stringResource(if (zoom) R.string.fit_screen else R.string.fill_screen)) },
-                                onClick = { menu = false; zoom = !zoom })
-                            DropdownMenuItem(text = { Text(stringResource(R.string.brightness)) },
-                                onClick = { menu = false; dialog = R.string.brightness })
-                            DropdownMenuItem(text = { Text(stringResource(R.string.amoled)) },
-                                onClick = { menu = false; blackout = true })
-                            DropdownMenuItem(text = { Text(stringResource(R.string.touch_lock)) },
-                                onClick = { menu = false; locked = true })
-                            DropdownMenuItem(text = { Text(stringResource(R.string.background_audio)) },
-                                onClick = { menu = false; onBackground() })
-                        }
-                    }
+                    IconButton(onPip) { PipGlyph(Color.White) }
+                    IconButton({ menu = true }) { Icon(Icons.Filled.Settings, stringResource(R.string.playback_settings), tint = Color.White) }
                 }
                 if (playback.error) Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.playback_error), Modifier.weight(1f), color = Color.White)
@@ -368,14 +345,14 @@ internal fun FullPlayer(
         },
         confirmButton = { TextButton({ dialog = 0 }) { Text(stringResource(R.string.close)) } }
     )
-    if (!pip && dialog != 0 && dialog != R.string.brightness) PlaybackChoiceDialog(player, playback, dialog, quality) { dialog = 0 }
+    if (!pip && menu) PlayerSettingsSheet(player, playback, quality, extras = listOf(
+        stringResource(if (zoom) R.string.fit_screen else R.string.fill_screen) to { zoom = !zoom },
+        stringResource(R.string.brightness) to { dialog = R.string.brightness },
+        stringResource(R.string.amoled) to { blackout = true },
+        stringResource(R.string.touch_lock) to { locked = true },
+        stringResource(R.string.background_audio) to onBackground
+    )) { menu = false }
 }
-
-private fun qualityLabel(playback: Playback, quality: QualityChoice?): String? =
-    quality?.labels?.getOrNull(quality.selected)
-        ?: playback.tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }
-            ?.let { group -> (0 until group.length).firstOrNull(group::isTrackSelected)?.let(group::getTrackFormat) }
-            ?.height?.takeIf { it > 0 }?.let { "${it}p" }
 
 @Composable
 internal fun PlaybackSettingsButton(
@@ -384,61 +361,180 @@ internal fun PlaybackSettingsButton(
     colors: ButtonColors = ButtonDefaults.textButtonColors(),
     quality: QualityChoice? = null
 ) {
-    var expanded by remember { mutableStateOf(false) }
-    var selected by remember { mutableIntStateOf(0) }
-    Box {
-        TextButton({ expanded = true }, colors = colors) { Text(stringResource(R.string.playback_settings)) }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            listOf(R.string.quality, R.string.captions, R.string.speed, R.string.audio_track).forEach { option ->
-                DropdownMenuItem(
-                    text = { Text(stringResource(option)) },
-                    trailingIcon = {
-                        when (option) {
-                            R.string.quality -> qualityLabel(playback, quality)?.let { Text(it) }
-                            R.string.speed -> Text("${playback.speed}×")
-                        }
-                    },
-                    onClick = { expanded = false; selected = option }
-                )
+    var open by remember { mutableStateOf(false) }
+    TextButton({ open = true }, colors = colors) {
+        Icon(Icons.Filled.Settings, null, Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(stringResource(R.string.playback_settings))
+    }
+    if (open) PlayerSettingsSheet(player, playback, quality) { open = false }
+}
+
+/** Routes the player's own gear button to the app's settings panel instead of Media3's plain popup. */
+internal fun PlayerView.onSettingsButton(open: () -> Unit) {
+    findViewById<android.view.View>(androidx.media3.ui.R.id.exo_settings)?.setOnClickListener { open() }
+}
+
+private class Option(val label: String, val selected: Boolean, val tag: String? = null, val action: () -> Unit)
+
+/**
+ * YouTube-style playback settings: a bottom panel listing Quality, Captions, Speed and Audio with the
+ * current value on the right; each opens its own page with a check next to the active choice.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun PlayerSettingsSheet(
+    player: Player,
+    playback: Playback,
+    quality: QualityChoice?,
+    extras: List<Pair<String, () -> Unit>> = emptyList(),
+    onDismiss: () -> Unit
+) {
+    var page by remember { mutableIntStateOf(0) }
+    val auto = stringResource(R.string.automatic)
+    val off = stringResource(R.string.off)
+    val normal = stringResource(R.string.normal_speed)
+    fun speedName(rate: Float) = if (rate == 1f) normal else "${rate.toString().removeSuffix(".0")}×"
+    ModalBottomSheet(onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+        Column(Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
+            if (page == 0) {
+                val playing = playingHeight(playback)
+                val chosen = quality?.labels?.getOrNull(quality.selected)
+                SettingRow("HD", stringResource(R.string.quality),
+                    if (chosen != null && chosen != auto) chosen else playing?.let { "$auto (${it}p)" } ?: auto) {
+                    page = R.string.quality
+                }
+                SettingRow("CC", stringResource(R.string.captions), selectedTrackName(playback.tracks, C.TRACK_TYPE_TEXT) ?: off) {
+                    page = R.string.captions
+                }
+                SettingRow("1×", stringResource(R.string.speed), speedName(playback.speed)) { page = R.string.speed }
+                SettingRow("♪", stringResource(R.string.audio_track), selectedTrackName(playback.tracks, C.TRACK_TYPE_AUDIO) ?: auto) {
+                    page = R.string.audio_track
+                }
+                if (extras.isNotEmpty()) HorizontalDivider(Modifier.padding(vertical = 6.dp))
+                extras.forEach { (label, action) -> SettingRow(null, label, null) { onDismiss(); action() } }
+            } else {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton({ page = 0 }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) }
+                    Text(stringResource(page), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                }
+                HorizontalDivider()
+                val options = when (page) {
+                    R.string.speed -> listOf(.25f, .5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f).map { rate ->
+                        Option(speedName(rate), playback.speed == rate) { player.setPlaybackSpeed(rate) }
+                    }
+                    R.string.quality -> if (quality != null && quality.labels.size > 1) quality.labels.mapIndexed { index, label ->
+                        val height = label.substringBefore('p').toIntOrNull() ?: 0
+                        Option(label, index == quality.selected, tagFor(height)) { quality.onSelect(index) }
+                    } else trackOptions(player, playback.tracks, C.TRACK_TYPE_VIDEO, auto, off)
+                    R.string.captions -> trackOptions(player, playback.tracks, C.TRACK_TYPE_TEXT, auto, off)
+                    else -> trackOptions(player, playback.tracks, C.TRACK_TYPE_AUDIO, auto, off)
+                }
+                options.forEach { option ->
+                    OptionRow(option) {
+                        option.action()
+                        onDismiss()
+                    }
+                }
+                if (options.size <= 1 && page != R.string.speed) Text(stringResource(R.string.no_other_tracks),
+                    Modifier.padding(horizontal = 24.dp, vertical = 12.dp), color = Muted)
             }
         }
     }
-    if (selected != 0) PlaybackChoiceDialog(player, playback, selected, quality) { selected = 0 }
+}
+
+private fun tagFor(height: Int) = when {
+    height >= 2160 -> "4K"
+    height >= 1440 -> "2K"
+    height >= 720 -> "HD"
+    else -> null
+}
+
+private fun playingHeight(playback: Playback): Int? =
+    playback.tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }
+        ?.let { group -> (0 until group.length).firstOrNull(group::isTrackSelected)?.let(group::getTrackFormat) }
+        ?.height?.takeIf { it > 0 }
+
+private fun selectedTrackName(tracks: Tracks, type: Int): String? =
+    tracks.groups.firstOrNull { it.type == type && it.isSelected }
+        ?.let { group -> (0 until group.length).firstOrNull(group::isTrackSelected)?.let(group::getTrackFormat) }
+        ?.let(::trackName)
+
+@Composable
+private fun SettingRow(badge: String?, title: String, value: String?, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.width(44.dp)) {
+            if (badge != null) Text(badge, Modifier.border(1.5.dp, MaterialTheme.colorScheme.onSurface, RoundedCornerShape(4.dp))
+                .padding(horizontal = 4.dp, vertical = 1.dp), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+        }
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        if (value != null) {
+            Text(value, Modifier.padding(start = 12.dp).widthIn(max = 200.dp), color = Muted,
+                style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.padding(start = 4.dp), tint = Muted)
+        }
+    }
 }
 
 @Composable
-private fun PlaybackChoiceDialog(player: Player, playback: Playback, selected: Int, quality: QualityChoice?, done: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = done,
-        title = { Text(stringResource(selected)) },
-        text = {
-            when {
-                selected == R.string.speed -> Column {
-                    listOf(.25f, .5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { rate ->
-                        TextButton({ player.setPlaybackSpeed(rate); done() }) {
-                            Text(if (playback.speed == rate) "✓ ${rate}×" else "${rate}×")
-                        }
-                    }
-                }
-                selected == R.string.quality && quality != null && quality.labels.size > 1 -> Column {
-                    quality.labels.forEachIndexed { index, label ->
-                        TextButton({ quality.onSelect(index); done() }) {
-                            Text(if (index == quality.selected) "✓ $label" else label)
-                        }
-                    }
-                }
-                else -> {
-                    val type = when (selected) {
-                        R.string.quality -> C.TRACK_TYPE_VIDEO
-                        R.string.captions -> C.TRACK_TYPE_TEXT
-                        else -> C.TRACK_TYPE_AUDIO
-                    }
-                    TrackChoices(player, playback.tracks, type, done)
-                }
-            }
-        },
-        confirmButton = { TextButton(done) { Text(stringResource(R.string.close)) } }
-    )
+private fun OptionRow(option: Option, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.width(44.dp)) { if (option.selected) Icon(Icons.Filled.Check, null, tint = Green) }
+        Text(option.label, style = MaterialTheme.typography.bodyLarge,
+            fontWeight = if (option.selected) FontWeight.SemiBold else FontWeight.Normal)
+        option.tag?.let {
+            Text(it, Modifier.padding(start = 8.dp).background(Color(0xFFE53935), RoundedCornerShape(3.dp))
+                .padding(horizontal = 4.dp), color = Color.White, style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+/** The picture-in-picture glyph: a screen with a small filled window in the corner. */
+@Composable
+internal fun PipGlyph(color: Color) {
+    Box(Modifier.size(width = 22.dp, height = 17.dp).border(2.dp, color, RoundedCornerShape(3.dp))) {
+        Box(Modifier.align(Alignment.BottomEnd).padding(3.dp).size(width = 9.dp, height = 6.dp)
+            .background(color, RoundedCornerShape(1.dp)))
+    }
+}
+
+private fun trackOptions(player: Player, tracks: Tracks, type: Int, auto: String, off: String): List<Option> {
+    val text = type == C.TRACK_TYPE_TEXT
+    val video = type == C.TRACK_TYPE_VIDEO
+    val choices = tracks.groups.filter { it.type == type }.flatMap { group ->
+        (0 until group.length).filter(group::isTrackSupported).map { group to it }
+    }.distinctBy { (group, index) -> if (video) group.getTrackFormat(index).height.toString() else trackName(group.getTrackFormat(index)) }
+        .let { list -> if (video) list.sortedByDescending { (group, index) -> group.getTrackFormat(index).height } else list }
+    val parameters = player.trackSelectionParameters
+    val disabled = type in parameters.disabledTrackTypes
+    val overridden = parameters.overrides.values.any { it.type == type }
+    fun setTrack(disable: Boolean, override: TrackSelectionOverride? = null) {
+        val builder = player.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(type)
+            .setTrackTypeDisabled(type, disable)
+        override?.let(builder::setOverrideForType)
+        // The chosen caption language carries over to the next videos, as on YouTube.
+        if (text && !disable) builder.setPreferredTextLanguage(
+            override?.let { it.mediaTrackGroup.getFormat(it.trackIndices.first()).language }
+                ?: java.util.Locale.getDefault().language)
+        player.trackSelectionParameters = builder.build()
+    }
+    return buildList {
+        if (text) add(Option(off, disabled) { setTrack(true) })
+        add(Option(auto, !disabled && !overridden) { setTrack(false) })
+        choices.forEachIndexed { position, (group, index) ->
+            val format = group.getTrackFormat(index)
+            val name = if (video) format.height.takeIf { it > 0 }?.let { "${it}p" } else trackName(format)
+            add(Option(name ?: "#${position + 1}", overridden && group.isTrackSelected(index),
+                if (video) tagFor(format.height) else null) {
+                setTrack(false, TrackSelectionOverride(group.mediaTrackGroup, index))
+            })
+        }
+    }
 }
 
 @Composable
@@ -450,46 +546,6 @@ private fun trackName(format: androidx.media3.common.Format): String? {
     val tag = format.language?.takeIf { it.isNotBlank() && it != "und" } ?: return null
     val locale = java.util.Locale.forLanguageTag(tag)
     return locale.getDisplayName(locale).replaceFirstChar { it.titlecase(locale) }
-}
-
-@Composable
-private fun TrackChoices(player: Player, tracks: Tracks, type: Int, done: () -> Unit) {
-    val text = type == C.TRACK_TYPE_TEXT
-    val choices = tracks.groups.filter { it.type == type }.flatMap { group ->
-        (0 until group.length).filter(group::isTrackSupported).map { group to it }
-    }.distinctBy { (group, index) -> if (type == C.TRACK_TYPE_VIDEO) "$group$index" else trackName(group.getTrackFormat(index)) }
-    fun setTrack(disabled: Boolean, override: TrackSelectionOverride? = null) {
-        val builder = player.trackSelectionParameters.buildUpon()
-            .clearOverridesOfType(type)
-            .setTrackTypeDisabled(type, disabled)
-        override?.let(builder::setOverrideForType)
-        // The chosen caption language carries over to the next videos, as on YouTube.
-        if (text && !disabled) builder.setPreferredTextLanguage(
-            override?.let { it.mediaTrackGroup.getFormat(it.trackIndices.first()).language }
-                ?: java.util.Locale.getDefault().language)
-        player.trackSelectionParameters = builder.build()
-        done()
-    }
-    androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 360.dp)) {
-        item { TextButton({ setTrack(false) }) { Text(stringResource(R.string.automatic)) } }
-        if (text) item { TextButton({ setTrack(true) }) { Text(stringResource(R.string.off)) } }
-        if (choices.isEmpty() || (choices.size == 1 && !text)) item {
-            Text(stringResource(R.string.no_other_tracks))
-        }
-        items(choices.size) { position ->
-            val (group, index) = choices[position]
-            val format = group.getTrackFormat(index)
-            val label = if (type != C.TRACK_TYPE_VIDEO) trackName(format)
-            else listOfNotNull(
-                format.height.takeIf { it > 0 }?.let { "${it}p" },
-                format.bitrate.takeIf { it > 0 }?.let { "${it / 1000} kbps" }
-            ).joinToString(" · ").ifBlank { null }
-            TextButton({ setTrack(false, TrackSelectionOverride(group.mediaTrackGroup, index)) }) {
-                val name = label ?: stringResource(R.string.track_number, position + 1)
-                Text(if (group.isTrackSelected(index)) "✓ $name" else name)
-            }
-        }
-    }
 }
 
 /**

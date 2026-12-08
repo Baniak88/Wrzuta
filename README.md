@@ -15,6 +15,11 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 The repository pins Gradle 8.11.1, Android Gradle Plugin 8.9.3, Kotlin 2.1.21, Compose BOM 2025.05.01, Media3 1.7.1, Room 2.7.2 and NewPipe Extractor v0.27.1.
 
+## What's new in 1.12
+
+- Playback settings open as a YouTube-style panel from the bottom of the screen. It lists Quality, Captions, Speed and Audio with the current value on the right, and each option opens its own page with a check next to the active choice and HD/2K tags. The player's own gear button opens the same panel, and the full-screen top bar uses icons for picture-in-picture and settings.
+- Better sound: the app plays YouTube's Opus audio (about 160 kbps) from the original-language track, and falls back to AAC. Videos start with separate video and Opus audio at up to 720p. Auto, the adaptive stream, is still available in Quality.
+
 ## What's new in 1.11
 
 - Captions are easy to read: white text with a shadow on a soft dark box, at a fixed size, so they are no longer huge in portrait full screen. Caption tracks show language names such as "English (auto-generated)" instead of codes, and duplicates are gone. Captions start off, as on YouTube, and the language you choose carries over to the next videos.

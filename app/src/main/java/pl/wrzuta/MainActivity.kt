@@ -1409,6 +1409,8 @@ private fun VideoDetails(
     var hint by remember { mutableStateOf("") }
     var controls by remember { mutableStateOf(true) }
     var showComments by remember(video.url) { mutableStateOf(false) }
+    var settingsSheet by remember { mutableStateOf(false) }
+    if (settingsSheet && player != null) PlayerSettingsSheet(player, playback, quality) { settingsSheet = false }
     // Comments wait until the details (and so the stream) have arrived, so they never slow playback down.
     LaunchedEffect(video.url, info != null) { if (info != null || video.direct) onLoadComments() }
     if (showComments) CommentsSheet(comments.takeIf { it.url == video.url } ?: CommentFeed(), onMoreComments) { showComments = false }
@@ -1433,6 +1435,7 @@ private fun VideoDetails(
                         controllerShowTimeoutMs = 3000
                         fadeControllerBars()
                         styleSubtitles(14f)
+                        onSettingsButton { settingsSheet = true }
                         setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { controls = it == android.view.View.VISIBLE })
                         setFullscreenButtonClickListener { onFullscreen() }
                         // YouTube watch page: swipe the video down to minimize, up for full screen.
