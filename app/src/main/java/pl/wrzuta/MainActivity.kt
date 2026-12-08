@@ -154,13 +154,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (!backgroundAudio && controller?.isPlaying == true) openPip()
+        // Leaving the app while a video plays: picture-in-picture where the phone allows it, otherwise the
+        // sound simply continues, without a message the user did not ask for.
+        if (!backgroundAudio && controller?.isPlaying == true) openPip(quiet = true)
     }
 
-    private fun openPip() {
-        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) ||
-            !enterPictureInPictureMode(PictureInPictureParams.Builder().build())
-        ) notice = R.string.pip_unavailable
+    private fun openPip(quiet: Boolean = false) {
+        val entered = packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) &&
+            runCatching { enterPictureInPictureMode(PictureInPictureParams.Builder().build()) }.getOrDefault(false)
+        if (!entered && !quiet) notice = R.string.pip_unavailable
     }
 
     private fun immersive(enabled: Boolean) {
@@ -420,7 +422,7 @@ class MainActivity : ComponentActivity() {
                 FullPlayer(
                     player, playback, pip, window, quality, onNext, onPrevious,
                     onClose = { fullscreen = false },
-                    onPip = ::openPip,
+                    onPip = { openPip() },
                     onBackground = {
                         fullscreen = false
                         playInBackground()
@@ -1435,6 +1437,7 @@ private fun VideoDetails(
                         controllerShowTimeoutMs = 3000
                         fadeControllerBars()
                         styleSubtitles(14f)
+                        scaleControls()
                         onSettingsButton { settingsSheet = true }
                         setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { controls = it == android.view.View.VISIBLE })
                         setFullscreenButtonClickListener { onFullscreen() }

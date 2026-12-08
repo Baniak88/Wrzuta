@@ -264,6 +264,7 @@ internal fun FullPlayer(
                     playerView = this
                     fadeControllerBars()
                     styleSubtitles(18f)
+                    scaleControls()
                     onSettingsButton { menu = true }
                     // Double tap seeks, swipes on the left/right edge set brightness/volume,
                     // a swipe down in the middle leaves full screen as in the YouTube app.
@@ -562,5 +563,21 @@ internal fun PlayerView.styleSubtitles(sizeSp: Float) {
             androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW, android.graphics.Color.BLACK, null))
         setFixedTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, sizeSp)
         setBottomPaddingFraction(.06f)
+    }
+}
+
+/**
+ * Sizes the centre buttons (previous, -10 s, play, +10 s, next) to the player instead of Media3's fixed
+ * size, which fills a small watch-page player. Full scale needs about 360 dp of height.
+ */
+internal fun PlayerView.scaleControls() {
+    val center = findViewById<android.view.View>(androidx.media3.ui.R.id.exo_center_controls) ?: return
+    addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
+        val height = (bottom - top) / resources.displayMetrics.density
+        val scale = (height / 360f).coerceIn(.55f, 1f)
+        if (center.scaleX != scale) {
+            center.scaleX = scale
+            center.scaleY = scale
+        }
     }
 }
