@@ -15,6 +15,10 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 The repository pins Gradle 8.11.1, Android Gradle Plugin 8.9.3, Kotlin 2.1.21, Compose BOM 2025.05.01, Media3 1.7.1, Room 2.7.2 and NewPipe Extractor v0.27.1.
 
+## What's new in 1.13
+
+Version 1.13 has the same changes as 1.12, which was published without an APK.
+
 ## What's new in 1.12
 
 - Playback settings open as a YouTube-style panel from the bottom of the screen. It lists Quality, Captions, Speed and Audio with the current value on the right, and each option opens its own page with a check next to the active choice and HD/2K tags. The player's own gear button opens the same panel, and the full-screen top bar uses icons for picture-in-picture and settings.
