@@ -130,4 +130,11 @@
         <item quantity="other">%d replies</item>
     </plurals>
     <string name="normal_speed">Normal</string>
+    <string name="error_age_restricted">This video is age-restricted and needs a YouTube sign-in. Open it in YouTube.</string>
+    <string name="error_region">This video is not available in your region.</string>
+    <string name="error_private">This video is private.</string>
+    <string name="error_unavailable">This video is unavailable on YouTube.</string>
+    <string name="error_network">No connection to YouTube. Check your internet and try again.</string>
+    <string name="error_playback_youtube">YouTube did not provide this video. Try again or open it in YouTube.</string>
+    <string name="open_in_youtube">Open in YouTube</string>
 </resources>
