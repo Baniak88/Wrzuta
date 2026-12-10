@@ -160,6 +160,27 @@ class MainActivity : ComponentActivity() {
         if (!backgroundAudio && controller?.isPlaying == true) openPip(quiet = true)
     }
 
+    /** Why a YouTube video cannot be opened, in the user's language; upcoming streams say when they start. */
+    private fun failureText(error: Throwable): String {
+        val message = error.message.orEmpty()
+        if ("LIVE_STREAM_OFFLINE" in message || "will begin" in message || "Premieres" in message) {
+            val match = Regex("""(?:begin|Premieres) in (\d+) (minute|hour|day|week)""", RegexOption.IGNORE_CASE).find(message)
+            val count = match?.groupValues?.get(1)?.toIntOrNull()
+            val unit = when (match?.groupValues?.get(2)?.lowercase()) {
+                "minute" -> R.plurals.minutes
+                "hour" -> R.plurals.hours
+                "day" -> R.plurals.days
+                "week" -> R.plurals.weeks
+                else -> null
+            }
+            return if (count != null && unit != null)
+                getString(R.string.error_upcoming_in, resources.getQuantityString(unit, count, count))
+            else getString(R.string.error_upcoming)
+        }
+        if ("UNPLAYABLE" in message) return getString(R.string.error_unplayable)
+        return getString(failureMessage(error))
+    }
+
     private fun openExternally(url: String) {
         runCatching { startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }
             .onFailure { notice = R.string.player_unavailable }
@@ -275,7 +296,7 @@ class MainActivity : ComponentActivity() {
             var resolving by remember { mutableStateOf(false) }
             var streamFailed by remember { mutableStateOf(false) }
             // Why the last video could not be opened: a message resource and the technical cause.
-            var failure by remember { mutableStateOf<Pair<Int, String>?>(null) }
+            var failure by remember { mutableStateOf<Pair<String, String>?>(null) }
             var homeReselect by remember { mutableIntStateOf(0) }
             var currentSource by remember { mutableStateOf<Pair<String, PlaybackSource>?>(null) }
 
@@ -322,7 +343,7 @@ class MainActivity : ComponentActivity() {
                     throw cancelled
                 } catch (error: Exception) {
                     streamFailed = true
-                    failure = failureMessage(error) to listOfNotNull(error::class.simpleName, error.message?.take(120))
+                    failure = failureText(error) to listOfNotNull(error::class.simpleName, error.message?.take(120))
                         .joinToString(": ")
                     fullscreen = false
                     // Keep somewhere to go next: similar videos found by the title.
@@ -1443,7 +1464,7 @@ private fun VideoDetails(
     quality: QualityChoice?,
     loading: Boolean,
     failed: Boolean,
-    failure: Pair<Int, String>?,
+    failure: Pair<String, String>?,
     onOpenExternally: () -> Unit,
     autoplay: Boolean,
     onAutoplay: (Boolean) -> Unit,
@@ -1522,7 +1543,7 @@ private fun VideoDetails(
                     Column(Modifier.padding(16.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Filled.Warning, null, tint = Color(0xFFFF8A65))
-                            Text(stringResource(failure?.first ?: if (video.direct) R.string.playback_error else R.string.error_playback_youtube),
+                            Text(failure?.first ?: stringResource(if (video.direct) R.string.playback_error else R.string.error_playback_youtube),
                                 Modifier.padding(start = 12.dp), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                         }
                         failure?.second?.takeIf(String::isNotBlank)?.let {
@@ -1603,7 +1624,8 @@ private fun VideoDetails(
                     }
                 }
             }
-            if (!video.direct && info != null) item(key = "comments") {
+            // A video that could not be opened has no comments to show (YouTube reports them as "turned off").
+            if (!video.direct && info != null && !failed) item(key = "comments") {
                 CommentsTeaser(comments.takeIf { it.url == video.url } ?: CommentFeed(loading = true),
                     onOpen = { showComments = true }, onRetry = onLoadComments)
             }
