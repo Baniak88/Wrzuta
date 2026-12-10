@@ -15,6 +15,13 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 The repository pins Gradle 8.11.1, Android Gradle Plugin 8.9.3, Kotlin 2.1.21, Compose BOM 2025.05.01, Media3 1.7.1, Room 2.7.2 and NewPipe Extractor v0.27.1.
 
+## What's new in 1.15
+
+- When a video cannot be opened, the app first retries by itself: once with a fresh request, and once with another stream if the player fails. Only then does it show an error.
+- The error card says why the video cannot play, when YouTube reports it: age-restricted, not available in your region, private, unavailable, or no connection. It shows the technical cause in small text, a Retry button and an "Open in YouTube" button.
+- A video that cannot be opened still shows similar videos found by its title, so you can keep watching without going back.
+- Tapping Home while already on Home scrolls back to the top, and a second tap at the top refreshes it, as in the YouTube app.
+
 ## What's new in 1.14
 
 - The player's centre buttons (previous, -10 s, play, +10 s, next) scale with the player, so they no longer fill the small player on the watch page. They keep full size in full screen.

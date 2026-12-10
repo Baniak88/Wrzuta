@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
@@ -157,6 +158,11 @@ class MainActivity : ComponentActivity() {
         // Leaving the app while a video plays: picture-in-picture where the phone allows it, otherwise the
         // sound simply continues, without a message the user did not ask for.
         if (!backgroundAudio && controller?.isPlaying == true) openPip(quiet = true)
+    }
+
+    private fun openExternally(url: String) {
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }
+            .onFailure { notice = R.string.player_unavailable }
     }
 
     private fun openPip(quiet: Boolean = false) {
@@ -268,10 +274,14 @@ class MainActivity : ComponentActivity() {
             var seekOnRetry by remember { mutableLongStateOf(0) }
             var resolving by remember { mutableStateOf(false) }
             var streamFailed by remember { mutableStateOf(false) }
+            // Why the last video could not be opened: a message resource and the technical cause.
+            var failure by remember { mutableStateOf<Pair<Int, String>?>(null) }
+            var homeReselect by remember { mutableIntStateOf(0) }
             var currentSource by remember { mutableStateOf<Pair<String, PlaybackSource>?>(null) }
 
             LaunchedEffect(selected?.url, player, retry) {
                 streamFailed = false
+                failure = null
                 val video = selected ?: return@LaunchedEffect
                 val session = player ?: return@LaunchedEffect
                 val position = seekOnRetry
@@ -289,7 +299,15 @@ class MainActivity : ComponentActivity() {
                 resolving = true
                 try {
                     val resolved = if (video.direct) directSource(video)
-                    else withContext(Dispatchers.IO) { youtubeStreams(video.url, attempt) }
+                    else withContext(Dispatchers.IO) {
+                        // One quiet second try with a fresh request before an error is shown.
+                        try {
+                            youtubeStreams(video.url, attempt)
+                        } catch (error: Exception) {
+                            if (blocked(error)) throw error
+                            youtubeStreams(video.url, attempt + 1)
+                        }
+                    }
                     // The quality picked last time carries over to the next videos (nearest one not above it).
                     val wanted = preferredQuality.substringBefore('p').toIntOrNull()
                     val source = if (attempt == 0 && wanted != null && !video.shorts) resolved.qualities
@@ -302,11 +320,31 @@ class MainActivity : ComponentActivity() {
                     currentSource = video.url to source
                 } catch (cancelled: CancellationException) {
                     throw cancelled
-                } catch (_: Exception) {
+                } catch (error: Exception) {
                     streamFailed = true
+                    failure = failureMessage(error) to listOfNotNull(error::class.simpleName, error.message?.take(120))
+                        .joinToString(": ")
                     fullscreen = false
+                    // Keep somewhere to go next: similar videos found by the title.
+                    if (details == null && !video.direct) model.details.value = runCatching {
+                        withContext(Dispatchers.IO) {
+                            VideoDetailsInfo(related = Catalog.searchPage(video.title).videos
+                                .filter { it.url != video.url && !it.shorts }.take(20))
+                        }
+                    }.getOrNull()
                 } finally {
                     resolving = false
+                }
+            }
+            // A stream that fails in the player switches once by itself to another variant (Auto/adaptive or
+            // a different quality) before the error card appears.
+            var autoRetried by remember(selected?.url) { mutableStateOf(false) }
+            LaunchedEffect(playback.error, playback.mediaId) {
+                val video = selected ?: return@LaunchedEffect
+                if (playback.error && playback.mediaId == video.url && !video.direct && !autoRetried) {
+                    autoRetried = true
+                    seekOnRetry = player?.currentPosition ?: 0L
+                    retry++
                 }
             }
             // Warm up the next video so autoplay and "Up next" taps start immediately.
@@ -453,6 +491,8 @@ class MainActivity : ComponentActivity() {
                         if (selected == null || shortsSession != null || settings) BottomNavigation(current) { item ->
                             if (shortsSession != null) closeShorts()
                             if (item == Tab.SHORTS) shortsEntry++
+                            // Tapping the tab you are on scrolls home back to the top (and refreshes there), as on YouTube.
+                            if (item == current && item == Tab.HOME && selected == null && !settings && channelUrl.isEmpty() && seeAll.isEmpty()) homeReselect++
                             tab = item.name
                             settings = false
                             channelUrl = ""
@@ -530,6 +570,8 @@ class MainActivity : ComponentActivity() {
                             quality = quality,
                             loading = resolving || player == null || (playback.mediaId == video.url && playback.buffering),
                             failed = streamFailed || (playback.mediaId == video.url && playback.error),
+                            failure = failure,
+                            onOpenExternally = { openExternally(video.url) },
                             autoplay = autoplay,
                             onAutoplay = model::setAutoplay,
                             onBack = { model.selection.value = null },
@@ -594,6 +636,7 @@ class MainActivity : ComponentActivity() {
                                     onPromo = { linkDialog = true },
                                     onHidePromo = model::hidePromo,
                                     onSearch = { tab = Tab.SEARCH.name },
+                                    reselect = homeReselect,
                                     onMenu = { settings = true }
                                 )
                             }
@@ -957,6 +1000,7 @@ private fun HomeScreen(
     onPromo: () -> Unit,
     onHidePromo: () -> Unit,
     onSearch: () -> Unit,
+    reselect: Int,
     onMenu: () -> Unit
 ) {
     val online = feed.videos.filterNot { it.direct }
@@ -971,6 +1015,12 @@ private fun HomeScreen(
     val active = if (category.isNotEmpty()) categoryFeed else feed
     val listState = rememberLazyListState()
     LaunchedEffect(category) { listState.scrollToItem(0) }
+    LaunchedEffect(reselect) {
+        if (reselect == 0) return@LaunchedEffect
+        if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0) {
+            if (category.isEmpty()) onRefresh() else onCategory(category)
+        } else listState.animateScrollToItem(0)
+    }
     val labels = categoryLabels.map { stringResource(it) }
 
     fun LazyListScope.video(video: Video, key: String) = item(key = key) {
@@ -1393,6 +1443,8 @@ private fun VideoDetails(
     quality: QualityChoice?,
     loading: Boolean,
     failed: Boolean,
+    failure: Pair<Int, String>?,
+    onOpenExternally: () -> Unit,
     autoplay: Boolean,
     onAutoplay: (Boolean) -> Unit,
     onBack: () -> Unit,
@@ -1466,10 +1518,21 @@ private fun VideoDetails(
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
             if (failed) item {
                 Surface(Modifier.fillMaxWidth().padding(16.dp), shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.errorContainer) {
-                    Row(Modifier.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.playback_error), Modifier.weight(1f))
-                        TextButton(onRetry) { Text(stringResource(R.string.retry)) }
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                    Column(Modifier.padding(16.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.Warning, null, tint = Color(0xFFFF8A65))
+                            Text(stringResource(failure?.first ?: if (video.direct) R.string.playback_error else R.string.error_playback_youtube),
+                                Modifier.padding(start = 12.dp), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                        }
+                        failure?.second?.takeIf(String::isNotBlank)?.let {
+                            Text(it, Modifier.padding(top = 6.dp, start = 36.dp), color = Muted,
+                                style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        Row(Modifier.padding(top = 10.dp, start = 28.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            GreenPill(stringResource(R.string.retry), Icons.Filled.Refresh, onRetry)
+                            if (!video.direct) PillAction(stringResource(R.string.open_in_youtube), null, onOpenExternally)
+                        }
                     }
                 }
             }

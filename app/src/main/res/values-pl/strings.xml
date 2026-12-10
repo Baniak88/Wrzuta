@@ -132,4 +132,11 @@
         <item quantity="other">%d odpowiedzi</item>
     </plurals>
     <string name="normal_speed">Normalna</string>
+    <string name="error_age_restricted">Film ma ograniczenie wiekowe i wymaga zalogowania w YouTube. Otwórz go w YouTube.</string>
+    <string name="error_region">Ten film nie jest dostępny w Twoim regionie.</string>
+    <string name="error_private">Ten film jest prywatny.</string>
+    <string name="error_unavailable">Ten film jest niedostępny w YouTube.</string>
+    <string name="error_network">Brak połączenia z YouTube. Sprawdź internet i spróbuj ponownie.</string>
+    <string name="error_playback_youtube">YouTube nie udostępnił tego filmu. Spróbuj ponownie albo otwórz go w YouTube.</string>
+    <string name="open_in_youtube">Otwórz w YouTube</string>
 </resources>

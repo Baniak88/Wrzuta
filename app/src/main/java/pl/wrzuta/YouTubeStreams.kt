@@ -200,3 +200,17 @@ internal fun chooseVariant(variants: List<PlaybackSource>, attempt: Int): Playba
 
 private fun Stream.httpsUrl(): String? = content.takeIf { isUrl && it.startsWith("https://") }
 private fun Stream.progressiveUrl(): String? = httpsUrl().takeIf { deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
+
+/** Errors that another request will not fix: the video itself is restricted or gone. */
+internal fun blocked(error: Throwable): Boolean =
+    error is org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
+
+/** A message that says why a YouTube video cannot be played, instead of a generic failure. */
+internal fun failureMessage(error: Throwable): Int = when (error) {
+    is org.schabi.newpipe.extractor.exceptions.AgeRestrictedContentException -> R.string.error_age_restricted
+    is org.schabi.newpipe.extractor.exceptions.GeographicRestrictionException -> R.string.error_region
+    is org.schabi.newpipe.extractor.exceptions.PrivateContentException -> R.string.error_private
+    is org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException -> R.string.error_unavailable
+    is java.io.IOException -> R.string.error_network
+    else -> R.string.error_playback_youtube
+}
