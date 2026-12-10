@@ -15,6 +15,12 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 The repository pins Gradle 8.11.1, Android Gradle Plugin 8.9.3, Kotlin 2.1.21, Compose BOM 2025.05.01, Media3 1.7.1, Room 2.7.2 and NewPipe Extractor v0.27.1.
 
+## What's new in 1.16
+
+- Live streams and premieres that have not started say so, with the start time when YouTube gives one (for example "starts in 17 hours"), instead of "unavailable".
+- Videos that YouTube plays only in its own app or website get a clear message and the "Open in YouTube" button.
+- A video that cannot be opened no longer shows "Comments are turned off".
+
 ## What's new in 1.15
 
 - When a video cannot be opened, the app first retries by itself: once with a fresh request, and once with another stream if the player fails. Only then does it show an error.

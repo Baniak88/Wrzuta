@@ -137,4 +137,11 @@
     <string name="error_network">No connection to YouTube. Check your internet and try again.</string>
     <string name="error_playback_youtube">YouTube did not provide this video. Try again or open it in YouTube.</string>
     <string name="open_in_youtube">Open in YouTube</string>
+    <string name="error_upcoming">This live stream or premiere has not started yet.</string>
+    <string name="error_upcoming_in">This live stream or premiere starts in %1$s.</string>
+    <string name="error_unplayable">YouTube does not allow this video to play outside its own app or website (the creator\'s or regional restrictions).</string>
+    <plurals name="minutes"><item quantity="one">%d minute</item><item quantity="other">%d minutes</item></plurals>
+    <plurals name="hours"><item quantity="one">%d hour</item><item quantity="other">%d hours</item></plurals>
+    <plurals name="days"><item quantity="one">%d day</item><item quantity="other">%d days</item></plurals>
+    <plurals name="weeks"><item quantity="one">%d week</item><item quantity="other">%d weeks</item></plurals>
 </resources>

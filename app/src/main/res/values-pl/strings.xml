@@ -139,4 +139,11 @@
     <string name="error_network">Brak połączenia z YouTube. Sprawdź internet i spróbuj ponownie.</string>
     <string name="error_playback_youtube">YouTube nie udostępnił tego filmu. Spróbuj ponownie albo otwórz go w YouTube.</string>
     <string name="open_in_youtube">Otwórz w YouTube</string>
+    <string name="error_upcoming">Ta transmisja lub premiera jeszcze się nie zaczęła.</string>
+    <string name="error_upcoming_in">Ta transmisja lub premiera zacznie się za %1$s.</string>
+    <string name="error_unplayable">YouTube nie pozwala odtworzyć tego filmu poza swoją aplikacją lub stroną (ograniczenia twórcy albo regionu).</string>
+    <plurals name="minutes"><item quantity="one">%d minutę</item><item quantity="few">%d minuty</item><item quantity="many">%d minut</item><item quantity="other">%d minuty</item></plurals>
+    <plurals name="hours"><item quantity="one">%d godzinę</item><item quantity="few">%d godziny</item><item quantity="many">%d godzin</item><item quantity="other">%d godziny</item></plurals>
+    <plurals name="days"><item quantity="one">%d dzień</item><item quantity="few">%d dni</item><item quantity="many">%d dni</item><item quantity="other">%d dnia</item></plurals>
+    <plurals name="weeks"><item quantity="one">%d tydzień</item><item quantity="few">%d tygodnie</item><item quantity="many">%d tygodni</item><item quantity="other">%d tygodnia</item></plurals>
 </resources>
