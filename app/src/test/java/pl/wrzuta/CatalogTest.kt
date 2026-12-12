@@ -48,3 +48,29 @@ class HomeSectionTest {
         org.junit.Assert.assertEquals("a &unknown; b", decodeEntities("a &unknown; b"))
     }
 }
+
+class DiscoveryTest {
+    @Test fun shortsFollowTheRegionLanguage() {
+        val poland = Discovery.shortsPlan("PL")
+        assertEquals(listOf("#shorts Polska", "#shorts polski", "shorts Polska", "#shorts"), poland.opening)
+        assertEquals("#shorts śmieszne", poland.topics.first())
+        val germany = Discovery.shortsPlan("de")
+        assertEquals("#shorts Deutschland", germany.opening.first())
+        assertEquals("#shorts lustig", germany.topics.first())
+    }
+
+    @Test fun englishTopicsOutsideTheUsNameTheCountry() {
+        assertEquals("#shorts funny", Discovery.shortsPlan("US").topics.first())
+        assertEquals("#shorts funny Nederland", Discovery.shortsPlan("NL").topics.first())
+        assertEquals("#shorts funny", Discovery.shortsPlan("").topics.first())
+    }
+
+    @Test fun interleavesWithoutRepeats() {
+        assertEquals(listOf(1, 4, 2, 3, 6), Discovery.interleave(listOf(listOf(1, 2, 3), listOf(4, 2, 6)), key = { it }))
+    }
+
+    @Test fun sprinklesExtraItemsEvenly() {
+        assertEquals(listOf(1, 2, 9, 3, 4, 8, 7), Discovery.sprinkle(listOf(1, 2, 3, 4), listOf(9, 8, 7)))
+        assertEquals(listOf(1, 2), Discovery.sprinkle(listOf(1, 2), emptyList()))
+    }
+}
