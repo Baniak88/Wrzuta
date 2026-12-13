@@ -110,6 +110,10 @@ internal object Catalog {
 
     fun streamExtractor(url: String) = service.getStreamExtractor(url).apply { fetchPage() }
 
+    /** The two-letter region the catalogue currently follows, after resolving "automatic". */
+    @Volatile var country: String = ""
+        private set
+
     /** Content region for trending, search and categories; blank follows the phone's country. */
     fun configure(country: String) {
         val locale = Locale.getDefault()
@@ -117,6 +121,7 @@ internal object Catalog {
         val device = runCatching { android.content.res.Resources.getSystem().configuration.locales[0].country }.getOrNull()
         val code = country.ifBlank { device?.ifBlank { null } ?: locale.country }.uppercase(Locale.ROOT)
         val localization = org.schabi.newpipe.extractor.localization.Localization.fromLocale(locale)
+        this.country = code.takeIf { it.length == 2 }.orEmpty()
         if (code.length == 2) {
             NewPipe.setupLocalization(localization, org.schabi.newpipe.extractor.localization.ContentCountry(code))
         } else NewPipe.setupLocalization(localization)
@@ -169,6 +174,10 @@ internal object Catalog {
         return found.values.toList()
     }
 
+    /** YouTube's own "up next" list for a video: what people who watch it also watch. */
+    fun related(url: String): List<Video> = streamExtractor(url).relatedItems?.items.orEmpty()
+        .filterIsInstance<StreamInfoItem>().map { it.video() }
+
     fun search(query: String, shorts: Boolean = false): List<Video> {
         if (!shorts) return searchPage(query).videos
         return shorts(listOf(query))
@@ -176,9 +185,11 @@ internal object Catalog {
 
     /**
      * Shorts from several searches. YouTube no longer marks every short in search results, so short
-     * vertical-length uploads (up to 3 minutes) count too. Stops once enough are collected.
+     * vertical-length uploads (up to 3 minutes) count too. Stops once enough are collected. Shorts in
+     * [exclude] (already shown) are skipped, reading a few more pages to make up for them.
      */
-    fun shorts(queries: List<String>, wanted: Int = 24): List<Video> {
+    fun shorts(queries: List<String>, wanted: Int = 24, exclude: Set<String> = emptySet()): List<Video> {
+        val maxPages = if (exclude.isEmpty()) 3 else 5
         val found = LinkedHashMap<String, Video>()
         var lastError: Exception? = null
         for (query in queries) {
@@ -191,8 +202,8 @@ internal object Catalog {
                 null
             }
             var pages = 0
-            while (page != null && pages < 3 && found.size < wanted) {
-                page.videos.filter { it.shorts || it.duration in 1..180 }
+            while (page != null && pages < maxPages && found.size < wanted) {
+                page.videos.filter { (it.shorts || it.duration in 1..180) && it.url !in exclude }
                     .forEach { found.putIfAbsent(it.url, it.copy(shorts = true)) }
                 pages++
                 page = if (found.size < wanted) runCatching { page.next?.invoke() }.getOrNull() else null

@@ -15,6 +15,12 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 The repository pins Gradle 8.11.1, Android Gradle Plugin 8.9.3, Kotlin 2.1.21, Compose BOM 2025.05.01, Media3 1.7.1, Room 2.7.2 and NewPipe Extractor v0.27.1.
 
+## What's new in 1.17
+
+- Home recommends videos similar to the channels you follow and what you watch: YouTube's own "up next" suggestions for a few of their new uploads and your recent videos, picked at random on each refresh and mixed with what is popular in your region. Videos you have already watched are left out.
+- Shorts follow the region chosen in Settings: the app searches in that country's language (for example "#shorts Polska", "#shorts śmieszne" for Poland) and mixes in shorts from channels you follow and watch.
+- Shorts no longer repeat: the app remembers the last 800 shorts it showed and fetches new ones, and the feed keeps going with new topics instead of running out.
+
 ## What's new in 1.16
 
 - Live streams and premieres that have not started say so, with the start time when YouTube gives one (for example "starts in 17 hours"), instead of "unavailable".

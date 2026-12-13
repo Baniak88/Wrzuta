@@ -113,7 +113,7 @@
     <string name="chip_science">Science</string>
     <string name="following">Following</string>
     <string name="region">Region</string>
-    <string name="region_hint">Trending, categories, Shorts and search results are chosen for this country.</string>
+    <string name="region_hint">Trending, categories, search results and Shorts (in this country\'s language) are chosen for this country.</string>
     <string name="region_auto">Automatic (%1$s)</string>
     <string name="sort">Sort</string>
     <string name="sort_relevance">Relevance</string>

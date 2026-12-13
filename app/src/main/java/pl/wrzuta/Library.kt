@@ -413,13 +413,17 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
         home.value = Feed(shown, loading = true)
         home.value = try {
             val fresh = withContext(Dispatchers.IO) {
-                // Trending for the region plus the newest uploads of followed channels, fetched together.
+                // Trending for the region, the newest uploads of followed channels and videos similar to
+                // what the user follows and watches, fetched together.
                 val channels = library.subscriptions().first().take(24)
+                val watched = library.history().first()
                 val followed = async { followedUploads(channels.map(Subscription::url)) }
-                val trending = runCatching { Catalog.home() }
+                val trending = async { runCatching { Catalog.home() } }
                 val newest = followed.await()
-                if (trending.isFailure && newest.isEmpty()) throw trending.exceptionOrNull()!!
-                homeOrder(newest, trending.getOrDefault(emptyList())).also { FeedCache.write(homeCache, it) }
+                val forYou = similarTo(newest, watched)
+                val popular = trending.await()
+                if (popular.isFailure && newest.isEmpty() && forYou.isEmpty()) throw popular.exceptionOrNull()!!
+                homeOrder(newest, forYou, popular.getOrDefault(emptyList())).also { FeedCache.write(homeCache, it) }
             }
             Feed((listOf(Catalog.sample) + fresh).distinctBy(Video::url))
         } catch (cancelled: CancellationException) {
@@ -440,38 +444,114 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
             .sortedByDescending { it.uploadedMillis() }
     }
 
-    private fun homeOrder(followed: List<Video>, trending: List<Video>): List<Video> = when (homeSort.value) {
-        1 -> (followed + trending).distinctBy(Video::url).sortedBy(1)
-        2 -> (followed + trending).distinctBy(Video::url).sortedBy(2)
-        // Like YouTube's home: the newest videos from channels you follow first, then what is popular.
-        else -> (followed.take(8) + trending + followed.drop(8)).distinctBy(Video::url)
+    /**
+     * Recommendations like YouTube's: its "up next" lists for a few videos picked at random from the
+     * followed channels' new uploads and the watch history, so each refresh brings different videos
+     * close to the user's taste. Videos already watched are left out.
+     */
+    private suspend fun similarTo(followed: List<Video>, watched: List<Video>): List<Video> = kotlinx.coroutines.coroutineScope {
+        val online = watched.filter { !it.direct && !it.shorts && youtubeVideoId(it.url) != null }
+        val seeds = (followed.take(10).shuffled().take(2) + online.take(15).shuffled().take(2))
+            .distinctBy(Video::url)
+        val seen = watched.mapTo(HashSet(), Video::url)
+        val lists = seeds.map { seed ->
+            async(Dispatchers.IO) {
+                runCatching { Catalog.related(seed.url) }.getOrDefault(emptyList())
+                    .filter { !it.shorts && it.url !in seen && youtubeVideoId(it.url) != null }.take(12)
+            }
+        }.awaitAll()
+        Discovery.interleave(lists, Video::url)
+    }
+
+    private fun homeOrder(followed: List<Video>, forYou: List<Video>, trending: List<Video>): List<Video> = when (homeSort.value) {
+        1 -> (followed + forYou + trending).distinctBy(Video::url).sortedBy(1)
+        2 -> (followed + forYou + trending).distinctBy(Video::url).sortedBy(2)
+        // Like YouTube's home: the newest videos from channels you follow first, then videos picked for
+        // you mixed with what is popular in your region.
+        else -> (followed.take(8) + Discovery.sprinkle(forYou, trending) + followed.drop(8)).distinctBy(Video::url)
+    }
+
+    /** Shorts already put in the feed (newest last), so later feeds bring new ones instead of repeats. */
+    private val seenShorts = LinkedHashSet(
+        preferences.getString("seen_shorts", "").orEmpty().split('\n').filter(String::isNotBlank)
+    )
+
+    private fun rememberShorts(videos: List<Video>) = synchronized(seenShorts) {
+        videos.forEach { seenShorts.remove(it.url); seenShorts.add(it.url) }
+        while (seenShorts.size > 800) seenShorts.remove(seenShorts.first())
+        preferences.edit().putString("seen_shorts", seenShorts.joinToString("\n")).apply()
+    }
+
+    /**
+     * Shorts searches for one feed: the region chosen in Settings (its country and language, then
+     * topics in that language), mixed with shorts from followed and recently watched channels.
+     */
+    private suspend fun shortsQueries(): Pair<List<String>, List<String>> {
+        val plan = Discovery.shortsPlan(Catalog.country)
+        val followed = library.subscriptions().first().map(Subscription::name)
+        val watched = library.history().first().take(30).map(Video::channel)
+        val personal = (followed.shuffled().take(4) + watched.distinct().shuffled().take(3))
+            .filter(String::isNotBlank).distinct().map { "$it #shorts" }
+        val opening = plan.opening.take(2) + personal.take(2)
+        val later = Discovery.interleave(listOf(plan.opening.drop(2) + plan.topics.shuffled(), personal.drop(2)),
+            key = { it })
+        return opening to later
+    }
+
+    /** Runs the searches side by side and mixes their results, skipping shorts already shown. */
+    private suspend fun freshShorts(queries: List<String>, perQuery: Int): List<Video> = kotlinx.coroutines.coroutineScope {
+        suspend fun fetch(exclude: Set<String>): List<Result<List<Video>>> = queries.map { query ->
+            async(Dispatchers.IO) { runCatching { Catalog.shorts(listOf(query), perQuery, exclude) } }
+        }.awaitAll()
+        val exclude = synchronized(seenShorts) { seenShorts.toSet() }
+        var results = fetch(exclude)
+        var found = Discovery.interleave(results.mapNotNull { it.getOrNull()?.shuffled() }, Video::url)
+        // Everything nearby was seen already: start over rather than show nothing.
+        if (found.isEmpty() && exclude.isNotEmpty() && results.any { it.isSuccess }) {
+            results = fetch(emptySet())
+            found = Discovery.interleave(results.mapNotNull { it.getOrNull()?.shuffled() }, Video::url)
+        }
+        if (found.isEmpty()) results.firstNotNullOfOrNull { it.exceptionOrNull() }?.let { throw it }
+        found
     }
 
     fun refreshShorts(): kotlinx.coroutines.Job {
         shortsRequested = true
-        val local = java.util.Locale.getDefault().language
-        val queries = listOfNotNull("#shorts", if (local == "pl") "#shorts polska" else null, "shorts", "#short")
-        moreShorts.clear()
-        moreShorts.addAll(listOf("#shorts viral", "#shorts funny", "#shorts music", "#shorts gaming", "#shorts sport",
-            "#shorts food", "#shorts dance", "#shorts animals", "#shorts comedy", "#shorts life hacks").shuffled())
-        return load(shorts) { Catalog.shorts(queries).shuffled() }
+        moreShortsJob?.cancel()
+        shortsJob?.cancel()
+        return viewModelScope.launch {
+            shorts.value = Feed(loading = true)
+            shorts.value = try {
+                val (opening, later) = shortsQueries()
+                moreShorts.clear()
+                moreShorts.addAll(later)
+                val found = freshShorts(opening, perQuery = 10)
+                rememberShorts(found)
+                Feed(found, hasMore = true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                Feed(failed = true)
+            }
+        }.also { shortsJob = it }
     }
 
     private val moreShorts = ArrayDeque<String>()
+    private var shortsJob: kotlinx.coroutines.Job? = null
     private var moreShortsJob: kotlinx.coroutines.Job? = null
 
-    /** Endless Shorts: when the viewer nears the end, fetch another batch from a new topic. */
+    /** Endless Shorts: when the viewer nears the end, fetch another batch from new topics and channels. */
     fun loadMoreShorts() {
         if (moreShortsJob?.isActive == true || shorts.value.loading) return
-        val query = moreShorts.removeFirstOrNull() ?: return
         moreShortsJob = viewModelScope.launch {
             shorts.value = shorts.value.copy(loadingMore = true)
-            val found = withContext(Dispatchers.IO) {
-                runCatching { Catalog.shorts(listOf(query), wanted = 16) }.getOrDefault(emptyList())
-            }
+            if (moreShorts.size < 2) moreShorts.addAll(runCatching { shortsQueries().second }.getOrDefault(emptyList()))
+            val queries = listOfNotNull(moreShorts.removeFirstOrNull(), moreShorts.removeFirstOrNull())
+            val found = runCatching { freshShorts(queries, perQuery = 8) }.getOrDefault(emptyList())
+            rememberShorts(found)
             shorts.value = shorts.value.copy(
-                videos = (shorts.value.videos + found.shuffled()).distinctBy(Video::url),
-                loadingMore = false, hasMore = moreShorts.isNotEmpty()
+                videos = (shorts.value.videos + found).distinctBy(Video::url),
+                loadingMore = false, hasMore = true
             )
         }
     }
