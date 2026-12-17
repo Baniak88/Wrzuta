@@ -4,7 +4,7 @@ Wrzuta is a native Android video discovery and playback app. Search YouTube’s 
 
 ## Install and build
 
-Download `Wrzuta-<version>.apk` (for example `Wrzuta-1.7.apk`) from [GitHub Releases](https://github.com/Baniak88/Wrzuta/releases) and open it on an Android 8.0 or newer device. Android may ask you to allow the app you used to open the APK to install it. From 1.10 on, release APKs are signed with one fixed key (the `WRZUTA_KEYSTORE` and `WRZUTA_KEYSTORE_PASSWORD` repository secrets), so each new version installs as an update. Versions up to 1.9 were signed with a different key on every build: uninstall them once before installing 1.10.
+Download `Wrzuta-<version>.apk` (for example `Wrzuta-1.20.apk`) from [GitHub Releases](https://github.com/Baniak88/Wrzuta/releases) and open it on an Android 8.0 or newer device. Android may ask you to allow the app you used to open the APK to install it. From 1.10 on, release APKs are signed with one fixed key (the `WRZUTA_KEYSTORE` and `WRZUTA_KEYSTORE_PASSWORD` repository secrets), so each new version installs as an update. Versions up to 1.9 were signed with a different key on every build: uninstall them once before installing 1.10.
 
 Install JDK 17 or 21, Android SDK Platform 35 and Build Tools 35.0.0. Set `ANDROID_HOME` or put `sdk.dir` in an untracked `local.properties` file. Then run:
 
@@ -14,6 +14,15 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
 The repository pins Gradle 8.11.1, Android Gradle Plugin 8.9.3, Kotlin 2.1.21, Compose BOM 2025.05.01, Media3 1.7.1, Room 2.7.2 and NewPipe Extractor v0.27.1.
+
+## What's new in 1.20
+
+Install the GitHub release APK directly over 1.17. Keep the installed app and its data. Local debug builds normally have a different certificate. The database and Android package are unchanged.
+
+- Home suggestions prioritise recently watched channels. Reset in Settings to ignore earlier viewing activity while keeping history, favourites and subscriptions.
+- Open a channel to block it. Unblock it in Settings. Choose which category chips and navigation tabs appear. Disabling Shorts also stops fetching the Shorts feed.
+- Choose AMOLED, an accent colour, thumbnail size and animations. Optional Ambient Mode samples the artwork once per video for a glow below the player.
+- Playback keeps a short back buffer, waits longer after stalls and stops retrying empty ranges indefinitely. Paused players let the display sleep.
 
 ## What's new in 1.17
 

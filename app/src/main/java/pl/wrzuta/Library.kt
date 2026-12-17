@@ -1,5 +1,6 @@
 package pl.wrzuta
 
+import androidx.core.content.edit
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -154,6 +155,23 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
     val history = library.history()
     val subscriptions = library.subscriptions()
     private val preferences = app.getSharedPreferences("display", 0)
+    internal val options = MutableStateFlow(Options(preferences))
+    internal fun customize(next: Options) {
+        val old = options.value
+        next.save(preferences)
+        options.value = next
+        if (startTab.value in next.hidden) setStartTab("HOME")
+        if (old.resetAt != next.resetAt || old.blocked != next.blocked) {
+            if (old.resetAt != next.resetAt) {
+                synchronized(seenShorts) { seenShorts.clear() }
+                preferences.edit { remove("seen_shorts") }
+                home.value = Feed()
+            }
+            refreshHome()
+            refreshShorts()
+        } else if (("SHORTS" in old.hidden) != ("SHORTS" in next.hidden)) refreshShorts()
+    }
+
     val theme = MutableStateFlow(preferences.getInt("theme", 2))
     val promoHidden = MutableStateFlow(preferences.getBoolean("promo_hidden", false))
     val autoplay = MutableStateFlow(preferences.getBoolean("autoplay", true))
@@ -192,12 +210,14 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
     init {
         Catalog.configure(region.value)
         viewModelScope.launch {
-            val cached = withContext(Dispatchers.IO) { FeedCache.read(homeCache) }
+            val cached = withContext(Dispatchers.IO) {
+                if (homeCache.lastModified() > options.value.resetAt) FeedCache.read(homeCache) else emptyList()
+            }
             if (cached.isNotEmpty() && home.value.videos.size <= 1) {
                 home.value = home.value.copy(videos = (listOf(Catalog.sample) + cached).distinctBy(Video::url))
             }
             // Warm up YouTube extraction (player code, client keys) before the first tap.
-            prefetch(cached.firstOrNull { !it.direct })
+            prefetch(cached.firstOrNull { !it.direct && options.value.allows(it) })
         }
         refreshHome()
     }
@@ -251,7 +271,7 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setRegion(code: String) {
-        preferences.edit().putString("region", code).apply()
+        preferences.edit { putString("region", code) }
         region.value = code
         Catalog.configure(code)
         searchResults.clear()
@@ -263,27 +283,27 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setHomeSort(order: Int) {
-        preferences.edit().putInt("home_sort", order).apply()
+        preferences.edit { putInt("home_sort", order) }
         homeSort.value = order
         refreshHome()
     }
 
     fun setSections(value: List<HomeSection>) {
-        preferences.edit().putString("home_sections_v2", HomeSection.format(value)).apply()
+        preferences.edit { putString("home_sections_v2", HomeSection.format(value)) }
         sections.value = value
         if (value.any { it.id == HomeSection.PROMO && it.visible }) {
-            preferences.edit().putBoolean("promo_hidden", false).apply()
+            preferences.edit { putBoolean("promo_hidden", false) }
             promoHidden.value = false
         }
     }
 
     fun setLanguage(tag: String) {
-        preferences.edit().putString("language", tag).commit()
+        preferences.edit { putString("language", tag) }
         language.value = tag
     }
 
     fun setStartTab(tab: String) {
-        preferences.edit().putString("start_tab", tab).apply()
+        preferences.edit { putString("start_tab", tab) }
         startTab.value = tab
     }
 
@@ -318,18 +338,18 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun hidePromo() {
-        preferences.edit().putBoolean("promo_hidden", true).apply()
+        preferences.edit { putBoolean("promo_hidden", true) }
         promoHidden.value = true
     }
 
     fun setAutoplay(value: Boolean) {
-        preferences.edit().putBoolean("autoplay", value).apply()
+        preferences.edit { putBoolean("autoplay", value) }
         autoplay.value = value
     }
 
     /** Resolve a stream in the background so that tapping it, or autoplay, starts at once. */
     fun prefetch(video: Video?) {
-        if (video == null || video.direct) return
+        if (video == null || video.direct || !options.value.allows(video)) return
         viewModelScope.launch(Dispatchers.IO) { prefetchStream(video.url) }
     }
 
@@ -372,7 +392,7 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
 
     fun removeRecentSearch(term: String) {
         recentSearches.value = recentSearches.value - term
-        preferences.edit().putString("recent_searches", recentSearches.value.joinToString("\n")).apply()
+        preferences.edit { putString("recent_searches", recentSearches.value.joinToString("\n")) }
     }
 
     fun loadMoreSearch() {
@@ -397,7 +417,7 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setTheme(value: Int) {
-        preferences.edit().putInt("theme", value).apply()
+        preferences.edit { putInt("theme", value) }
         theme.value = value
     }
 
@@ -407,7 +427,13 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
         if (System.currentTimeMillis() - homeRefreshedAt > 10 * 60_000 && !home.value.loading) refreshHome()
     }
 
-    fun refreshHome() = viewModelScope.launch {
+    private var homeJob: kotlinx.coroutines.Job? = null
+    fun refreshHome(): kotlinx.coroutines.Job {
+        homeJob?.cancel()
+        return loadHome().also { homeJob = it }
+    }
+
+    private fun loadHome() = viewModelScope.launch {
         homeRefreshedAt = System.currentTimeMillis()
         val shown = home.value.videos.ifEmpty { listOf(Catalog.sample) }
         home.value = Feed(shown, loading = true)
@@ -415,15 +441,18 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
             val fresh = withContext(Dispatchers.IO) {
                 // Trending for the region, the newest uploads of followed channels and videos similar to
                 // what the user follows and watches, fetched together.
-                val channels = library.subscriptions().first().take(24)
-                val watched = library.history().first()
+                val prefs = options.value
+                val channels = library.subscriptions().first().filterNot { it.url in prefs.blocked }.take(24)
+                val watched = options.value.signals(library.history().first())
                 val followed = async { followedUploads(channels.map(Subscription::url)) }
                 val trending = async { runCatching { Catalog.home() } }
                 val newest = followed.await()
                 val forYou = similarTo(newest, watched)
                 val popular = trending.await()
                 if (popular.isFailure && newest.isEmpty() && forYou.isEmpty()) throw popular.exceptionOrNull()!!
-                homeOrder(newest, forYou, popular.getOrDefault(emptyList())).also { FeedCache.write(homeCache, it) }
+                homeOrder(newest, prefs.rank(forYou, watched), popular.getOrDefault(emptyList())).also {
+                    if (options.value.resetAt == prefs.resetAt) FeedCache.write(homeCache, it)
+                }
             }
             Feed((listOf(Catalog.sample) + fresh).distinctBy(Video::url))
         } catch (cancelled: CancellationException) {
@@ -432,7 +461,7 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
             Feed(home.value.videos.ifEmpty { shown }, failed = true)
         }
         // Warm up the hero video and the Shorts tab while the user is looking at the home screen.
-        home.value.videos.filterNot { it.direct }.take(3).forEach(::prefetch)
+        prefetch(home.value.videos.firstOrNull { !it.direct && options.value.allows(it) })
         if (shorts.value.videos.isEmpty() && !shortsRequested) refreshShorts()
     }
     private suspend fun followedUploads(urls: List<String>): List<Video> = kotlinx.coroutines.coroutineScope {
@@ -479,7 +508,7 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
     private fun rememberShorts(videos: List<Video>) = synchronized(seenShorts) {
         videos.forEach { seenShorts.remove(it.url); seenShorts.add(it.url) }
         while (seenShorts.size > 800) seenShorts.remove(seenShorts.first())
-        preferences.edit().putString("seen_shorts", seenShorts.joinToString("\n")).apply()
+        preferences.edit { putString("seen_shorts", seenShorts.joinToString("\n")) }
     }
 
     /**
@@ -488,8 +517,8 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
      */
     private suspend fun shortsQueries(): Pair<List<String>, List<String>> {
         val plan = Discovery.shortsPlan(Catalog.country)
-        val followed = library.subscriptions().first().map(Subscription::name)
-        val watched = library.history().first().take(30).map(Video::channel)
+        val followed = library.subscriptions().first().filterNot { it.url in options.value.blocked }.map(Subscription::name)
+        val watched = options.value.signals(library.history().first()).take(30).map(Video::channel)
         val personal = (followed.shuffled().take(4) + watched.distinct().shuffled().take(3))
             .filter(String::isNotBlank).distinct().map { "$it #shorts" }
         val opening = plan.opening.take(2) + personal.take(2)
@@ -520,6 +549,10 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
         moreShortsJob?.cancel()
         shortsJob?.cancel()
         return viewModelScope.launch {
+            if ("SHORTS" in options.value.hidden) {
+                shorts.value = Feed()
+                return@launch
+            }
             shorts.value = Feed(loading = true)
             shorts.value = try {
                 val (opening, later) = shortsQueries()
@@ -542,7 +575,7 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
 
     /** Endless Shorts: when the viewer nears the end, fetch another batch from new topics and channels. */
     fun loadMoreShorts() {
-        if (moreShortsJob?.isActive == true || shorts.value.loading) return
+        if ("SHORTS" in options.value.hidden || moreShortsJob?.isActive == true || shorts.value.loading) return
         moreShortsJob = viewModelScope.launch {
             shorts.value = shorts.value.copy(loadingMore = true)
             if (moreShorts.size < 2) moreShorts.addAll(runCatching { shortsQueries().second }.getOrDefault(emptyList()))
@@ -564,7 +597,7 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
         query.value = term
         val recent = recentSearches.value.filterNot { it.equals(term, ignoreCase = true) }
         recentSearches.value = (listOf(term) + recent).take(12)
-        preferences.edit().putString("recent_searches", recentSearches.value.joinToString("\n")).apply()
+        preferences.edit { putString("recent_searches", recentSearches.value.joinToString("\n")) }
         suggestJob?.cancel()
         suggestions.value = emptyList()
         searchJob?.cancel()

@@ -1,7 +1,6 @@
 <resources>
     <string name="app_name">Wrzuta</string>
     <string name="home">Home</string>
-    <string name="home_title">Discover</string>
     <string name="search">Search</string>
     <string name="shorts">Shorts</string>
     <string name="subscriptions">Following</string>
@@ -29,7 +28,6 @@
     <string name="catalog_error">The catalogue is unavailable. Try again in a moment.</string>
     <string name="retry">Retry</string>
     <string name="favourite">Save</string>
-    <string name="unfavourite">Remove saved</string>
     <string name="direct_stream">Direct stream</string>
     <string name="theme">Appearance</string>
     <string name="system">System</string>
@@ -41,7 +39,6 @@
     <string name="restore_screen">Restore screen</string>
     <string name="unlock">Unlock controls</string>
     <string name="minimize">Minimize</string>
-    <string name="pip">PiP</string>
     <string name="quality">Quality</string>
     <string name="captions">Captions</string>
     <string name="speed">Speed</string>
@@ -52,7 +49,6 @@
     <string name="automatic">Automatic</string>
     <string name="off">Off</string>
     <string name="no_other_tracks">No other tracks are available.</string>
-    <string name="track_number">Track %1$d</string>
     <string name="background_audio">Background audio</string>
     <string name="fullscreen">Full screen</string>
     <string name="youtube_video">YouTube video</string>
@@ -88,7 +84,6 @@
     <string name="edit_query">Edit search</string>
     <string name="seek_seconds">10 s</string>
     <string name="volume">Volume</string>
-    <string name="next_video">Next video</string>
     <string name="fit_screen">Fit to screen</string>
     <string name="fill_screen">Fill screen</string>
     <string name="hero_banner">Main banner</string>

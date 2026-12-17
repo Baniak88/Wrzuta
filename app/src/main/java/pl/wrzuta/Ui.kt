@@ -1,5 +1,6 @@
 package pl.wrzuta
 
+import androidx.core.graphics.get
 import android.icu.text.CompactDecimalFormat
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -35,15 +36,16 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.imageLoader
 import coil.request.ImageRequest
 import java.util.Locale
 
 /** Accent green from the design and the neutral greys used for secondary text. */
-internal val Green = Color(0xFF5ECC6E)
+internal val Green: Color @Composable get() = MaterialTheme.colorScheme.primary
 internal val Muted = Color(0xFF8C8C8C)
 
 internal fun wrzutaDarkScheme() = darkColorScheme(
-    primary = Green, onPrimary = Color.White, secondary = Green, onSecondary = Color.White,
+    primary = Color(0xFF5ECC6E), onPrimary = Color.White, secondary = Color(0xFF5ECC6E), onSecondary = Color.White,
     background = Color.Black, onBackground = Color.White, surface = Color.Black, onSurface = Color.White,
     surfaceVariant = Color(0xFF1A1A1A), onSurfaceVariant = Color(0xFFBDBDBD),
     surfaceContainer = Color(0xFF121212), surfaceContainerHigh = Color(0xFF1C1C1C),
@@ -113,7 +115,7 @@ internal fun metaLine(video: Video, withChannel: Boolean = true): String = listO
 internal fun Artwork(model: Any?, modifier: Modifier = Modifier) {
     Box(modifier.background(MaterialTheme.colorScheme.surfaceVariant)) {
         if (model != null) AsyncImage(
-            model = ImageRequest.Builder(LocalContext.current).data(model).crossfade(true).build(),
+            model = ImageRequest.Builder(LocalContext.current).data(model).crossfade("motion" !in LocalOptions.current.hidden).build(),
             contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop
         )
     }
@@ -171,7 +173,7 @@ internal fun Avatar(name: String, image: String, size: Dp, modifier: Modifier = 
             fontWeight = FontWeight.Bold, fontSize = (size.value * .42f).sp
         )
         if (image.isNotBlank()) AsyncImage(
-            model = ImageRequest.Builder(LocalContext.current).data(image).crossfade(true).build(),
+            model = ImageRequest.Builder(LocalContext.current).data(image).crossfade("motion" !in LocalOptions.current.hidden).build(),
             contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop
         )
     }
@@ -295,7 +297,7 @@ internal fun ChannelBubble(name: String, image: String, subtitle: String, onOpen
 internal fun VideoRow(video: Video, onOpen: () -> Unit, onChannel: (() -> Unit)? = null, edgeToEdge: Boolean = false) {
     Column(Modifier.fillMaxWidth().clickable(onClick = onOpen)
         .padding(horizontal = if (edgeToEdge) 0.dp else 16.dp, vertical = if (edgeToEdge) 6.dp else 8.dp)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(if (edgeToEdge) 0.dp else 18.dp))) {
+        Box(Modifier.fillMaxWidth(listOf(.65f, .82f, 1f)[LocalOptions.current.size]).align(Alignment.CenterHorizontally).aspectRatio(16f / 9f).clip(RoundedCornerShape(if (edgeToEdge) 0.dp else 18.dp))) {
             Artwork(video.artwork(large = true), Modifier.fillMaxSize())
             DurationBadge(video, Modifier.align(Alignment.BottomEnd))
             if (video.shorts) Text(
@@ -363,6 +365,10 @@ internal fun ShortCard(video: Video, onOpen: () -> Unit, modifier: Modifier = Mo
 /** Pulsing placeholder shown while content is on its way. */
 @Composable
 internal fun Skeleton(modifier: Modifier) {
+    if ("motion" in LocalOptions.current.hidden) {
+        Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest))
+        return
+    }
     val transition = rememberInfiniteTransition(label = "skeleton")
     val alpha by transition.animateFloat(
         .35f, .8f, infiniteRepeatable(tween(750), RepeatMode.Reverse), label = "alpha"
@@ -404,4 +410,24 @@ internal fun ErrorRow(onRetry: () -> Unit) {
 internal fun EmptyText(text: String) {
     Text(text, Modifier.fillMaxWidth().padding(32.dp), color = Muted, textAlign = TextAlign.Center,
         style = MaterialTheme.typography.bodyLarge)
+}
+
+// Sample a tiny software bitmap once per title, without capturing frames from the player.
+@Composable
+internal fun ambientTint(video: Video): Color {
+    val context = LocalContext.current
+    val fallback = Green
+    val tint by androidx.compose.runtime.produceState(fallback, video.url, fallback) {
+        value = fallback
+        val request = ImageRequest.Builder(context).data(video.artwork()).size(16, 9)
+            .allowHardware(false).build()
+        val image = context.imageLoader.execute(request).drawable as? android.graphics.drawable.BitmapDrawable
+        val bitmap = image?.bitmap ?: return@produceState
+        val sample = (1..3).map {
+            Color(bitmap[bitmap.width * it / 4, bitmap.height / 2])
+        }
+        value = sample.maxBy { maxOf(it.red, it.green, it.blue) - minOf(it.red, it.green, it.blue) }
+    }
+    return if ("motion" in LocalOptions.current.hidden) tint
+    else androidx.compose.animation.animateColorAsState(tint, tween(500), label = "ambient").value
 }

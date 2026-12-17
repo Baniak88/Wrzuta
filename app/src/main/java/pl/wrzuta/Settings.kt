@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
@@ -31,6 +32,7 @@ internal fun sectionLabel(id: String) = when (id) {
 /** Full settings page: appearance, language, playback, start screen and the home screen layout. */
 @Composable
 internal fun SettingsScreen(
+    model: WrzutaModel,
     theme: Int,
     onTheme: (Int) -> Unit,
     language: String,
@@ -47,6 +49,7 @@ internal fun SettingsScreen(
     onLink: () -> Unit,
     onBack: () -> Unit
 ) {
+    val options = LocalOptions.current
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) }
@@ -56,7 +59,49 @@ internal fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
                 SettingsCard(stringResource(R.string.theme)) {
-                    ChipRow(listOf(R.string.system, R.string.light, R.string.dark).map { stringResource(it) }, theme, onTheme)
+                    ChipRow(listOf(R.string.system, R.string.light, R.string.dark).map { stringResource(it) } + "AMOLED", theme, onTheme)
+                    Text(stringResource(R.string.accent))
+                    ChipRow(stringArrayResource(R.array.palette).toList(), options.accent) {
+                        model.customize(options.copy(accent = it))
+                    }
+                    Text(stringResource(R.string.thumbnails))
+                    ChipRow(stringArrayResource(R.array.sizes).toList(), options.size) {
+                        model.customize(options.copy(size = it))
+                    }
+                    Toggle(stringResource(R.string.motion), "motion" !in options.hidden) { model.customize(options.toggle("motion")) }
+                    Toggle("Ambient Mode", options.ambient) { model.customize(options.copy(ambient = !options.ambient)) }
+                }
+            }
+            item {
+                SettingsCard(stringResource(R.string.navigation)) {
+                    Tab.entries.drop(1).forEach { tab ->
+                        Toggle(stringResource(tab.label), tab.name !in options.hidden) { model.customize(options.toggle(tab.name)) }
+                    }
+                }
+            }
+            item {
+                SettingsCard(stringResource(R.string.categories)) {
+                    FlowRowCompat {
+                        categoryLabels.forEachIndexed { i, id ->
+                            if (i > 0) GreenChip(stringResource(id), "category$i" !in options.hidden) {
+                                model.selectCategory("")
+                                model.customize(options.toggle("category$i"))
+                            }
+                        }
+                    }
+                }
+            }
+            item {
+                SettingsCard(stringResource(R.string.recommended)) {
+                    Text(stringResource(R.string.reset_hint))
+                    TextButton({ model.customize(options.copy(resetAt = System.currentTimeMillis())) }) {
+                        Text(stringResource(R.string.reset_profile))
+                    }
+                    options.blocked.forEach { url ->
+                        TextButton({ model.customize(options.copy(blocked = options.blocked - url)) }) {
+                            Text(stringResource(R.string.unblock_channel, url.substringAfterLast('/')))
+                        }
+                    }
                 }
             }
             item {
@@ -160,4 +205,12 @@ private fun ChipRow(labels: List<String>, selected: Int, onSelect: (Int) -> Unit
 @Composable
 private fun FlowRowCompat(content: @Composable () -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { content() }
+}
+
+@Composable
+private fun Toggle(label: String, checked: Boolean, toggle: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f))
+        Switch(checked, { toggle() })
+    }
 }

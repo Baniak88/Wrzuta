@@ -7,12 +7,13 @@ plugins {
 android {
     namespace = "pl.wrzuta"
     compileSdk = 35
+    bundle.language.enableSplit = false
     defaultConfig {
         applicationId = "pl.wrzuta"
         minSdk = 26
         targetSdk = 35
-        versionCode = 18
-        versionName = "1.17"
+        versionCode = 21
+        versionName = "1.20"
     }
     // A fixed key from the WRZUTA_KEYSTORE secret keeps every CI-built APK installable as an update.
     // Without it (local builds) Android's per-machine debug key is used.

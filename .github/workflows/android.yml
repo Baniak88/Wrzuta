@@ -41,7 +41,7 @@ jobs:
       - name: Check APK signature
         if: env.WRZUTA_KEYSTORE != ''
         run: |
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | grep -i "certificate DN"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | grep -Fx "Signer #1 certificate SHA-256 digest: 631eafc6723b338a4e5dc348161256cbf13d6d394da3fe9510841c1ea03728e9"
       - name: Package corresponding source
         run: |
           mkdir -p source

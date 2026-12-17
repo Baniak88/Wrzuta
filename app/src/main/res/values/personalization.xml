@@ -1,0 +1,13 @@
+<resources>
+    <string name="block_channel">Block channel</string>
+    <string name="unblock_channel">Unblock %1$s</string>
+    <string name="accent">Accent colour</string>
+    <string name="thumbnails">Video thumbnails</string>
+    <string name="motion">Animations</string>
+    <string name="navigation">Navigation and Shorts</string>
+    <string name="categories">Home categories</string>
+    <string name="reset_profile">Reset recommendations</string>
+    <string name="reset_hint">Ignore earlier views without clearing history or favourites.</string>
+    <string-array name="palette"><item>Green</item><item>Blue</item><item>Purple</item><item>Coral</item></string-array>
+    <string-array name="sizes"><item>Small</item><item>Medium</item><item>Large</item></string-array>
+</resources>

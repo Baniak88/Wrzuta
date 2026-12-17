@@ -291,7 +291,7 @@ internal fun FullPlayer(
             update = {
                 if (it.player !== controlled) it.player = controlled
                 it.useController = !pip && !protected
-                it.keepScreenOn = !pip
+                it.keepScreenOn = !pip && playback.playing
                 it.resizeMode = if (zoom) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
                 it.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
                     controls = visibility == android.view.View.VISIBLE

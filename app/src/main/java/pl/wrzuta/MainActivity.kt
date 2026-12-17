@@ -262,21 +262,33 @@ class MainActivity : ComponentActivity() {
         val theme by model.theme.collectAsStateWithLifecycle()
         val dark = when (theme) {
             1 -> false
-            2 -> true
+            2, 3 -> true
             else -> androidx.compose.foundation.isSystemInDarkTheme()
         }
-        val scheme = if (dark) wrzutaDarkScheme() else wrzutaLightScheme()
+        val options by model.options.collectAsStateWithLifecycle()
+        val available = Tab.entries.filterNot { it.name in options.hidden }
+        val base = if (dark) wrzutaDarkScheme() else wrzutaLightScheme()
+        val accent = listOf(base.primary, Color(0xFF427AE4), Color(0xFF9862DB), Color(0xFFD85842))[options.accent]
+        val tinted = base.copy(primary = accent, secondary = accent)
+        val scheme = if (theme == 3) tinted.copy(surfaceContainer = Color.Black,
+            surfaceContainerLow = Color.Black, surfaceContainerHigh = Color.Black,
+            surfaceContainerHighest = Color.Black, surfaceVariant = Color.Black) else tinted
         SideEffect {
             val systemBars = WindowCompat.getInsetsController(window, window.decorView)
             systemBars.isAppearanceLightStatusBars = !dark
             systemBars.isAppearanceLightNavigationBars = !dark
         }
+        androidx.compose.runtime.CompositionLocalProvider(LocalOptions provides options) {
         MaterialTheme(colorScheme = scheme) {
             val player = controller
             val playback = rememberPlayback(player)
             val startTab by model.startTab.collectAsStateWithLifecycle()
-            var tab by rememberSaveableValue(Tab.entries.firstOrNull { it.name == model.startTab.value }?.name ?: Tab.HOME.name)
-            val current = Tab.valueOf(tab)
+            var tab by rememberSaveableValue(available.firstOrNull { it.name == model.startTab.value }?.name ?: Tab.HOME.name)
+            val current = if (tab == Tab.SEARCH.name) Tab.SEARCH else available.firstOrNull { it.name == tab } ?: Tab.HOME
+            LaunchedEffect(options.hidden) {
+                if (tab in options.hidden) tab = Tab.HOME.name
+                if ("SHORTS" in options.hidden && model.shortsSession.value != null) closeShorts()
+            }
             var fullscreen by rememberSaveableValue(false)
             var linkDialog by rememberSaveableValue(false)
             var settings by rememberSaveableValue(false)
@@ -289,7 +301,10 @@ class MainActivity : ComponentActivity() {
             var shortsEntry by remember { mutableIntStateOf(0) }
             var preferredQuality by rememberSaveableValue("")
             val selected by model.selection.collectAsStateWithLifecycle()
-            val details by model.details.collectAsStateWithLifecycle()
+            val rawDetails by model.details.collectAsStateWithLifecycle()
+            val details = remember(rawDetails, options) {
+                rawDetails?.let { it.copy(related = it.related.filter(options::allows)) }
+            }
             val autoplay by model.autoplay.collectAsStateWithLifecycle()
             var retry by remember(selected?.url) { mutableIntStateOf(0) }
             var seekOnRetry by remember { mutableLongStateOf(0) }
@@ -325,7 +340,8 @@ class MainActivity : ComponentActivity() {
                         try {
                             youtubeStreams(video.url, attempt)
                         } catch (error: Exception) {
-                            if (blocked(error)) throw error
+                            if (error is CancellationException || blocked(error)) throw error
+                            kotlinx.coroutines.delay(450)
                             youtubeStreams(video.url, attempt + 1)
                         }
                     }
@@ -369,9 +385,9 @@ class MainActivity : ComponentActivity() {
                 }
             }
             // Warm up the next video so autoplay and "Up next" taps start immediately.
-            LaunchedEffect(details) { model.prefetch(details?.related?.firstOrNull()) }
+            LaunchedEffect(details, autoplay) { if (autoplay) model.prefetch(details?.related?.firstOrNull()) }
             // YouTube-like autoplay of the first "Up next" item.
-            LaunchedEffect(playback.ended, playback.mediaId) {
+            LaunchedEffect(playback.ended, playback.mediaId, details, autoplay) {
                 val video = selected ?: return@LaunchedEffect
                 val next = details?.related?.firstOrNull()
                 if (playback.ended && autoplay && playback.mediaId == video.url && next != null) {
@@ -424,7 +440,8 @@ class MainActivity : ComponentActivity() {
                 player?.repeatMode = if (shortsSession != null) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
             }
             // The Shorts tab is the vertical viewer itself, as in the YouTube app.
-            val shortsFeed by model.shorts.collectAsStateWithLifecycle()
+            val rawShorts by model.shorts.collectAsStateWithLifecycle()
+            val shortsFeed = remember(rawShorts, options) { options.filter(rawShorts) }
             LaunchedEffect(current, shortsEntry, shortsFeed.videos.isNotEmpty(), settings) {
                 if (current == Tab.SHORTS && !settings && model.shortsSession.value == null && shortsFeed.videos.isNotEmpty()) {
                     openShorts(shortsFeed.videos, 0, fromFeed = true)
@@ -528,7 +545,7 @@ class MainActivity : ComponentActivity() {
                     val open = { item: Video ->
                         if (item.shorts) {
                             // Shorts open in the vertical viewer, continuing with the rest of the Shorts feed.
-                            val feed = model.shorts.value.videos
+                            val feed = shortsFeed.videos
                             val index = feed.indexOfFirst { it.url == item.url }
                             if (index >= 0) openShorts(feed, index, fromFeed = true)
                             else openShorts(listOf(item) + feed.filter { it.url != item.url }, 0)
@@ -565,6 +582,7 @@ class MainActivity : ComponentActivity() {
                             onRetry = retryPlayback
                         )
                         settings -> SettingsScreen(
+                            model = model,
                             theme, model::setTheme,
                             language = model.language.collectAsStateWithLifecycle().value,
                             onLanguage = { tag ->
@@ -575,7 +593,7 @@ class MainActivity : ComponentActivity() {
                             },
                             region = model.region.collectAsStateWithLifecycle().value, onRegion = model::setRegion,
                             autoplay = autoplay, onAutoplay = model::setAutoplay,
-                            startTab = startTab, tabs = Tab.entries.map { it.name to it.label }, onStartTab = model::setStartTab,
+                            startTab = startTab, tabs = available.map { it.name to it.label }, onStartTab = model::setStartTab,
                             sections = model.sections.collectAsStateWithLifecycle().value, onSections = model::setSections,
                             onLink = { settings = false; linkDialog = true },
                             onBack = { settings = false }
@@ -616,7 +634,7 @@ class MainActivity : ComponentActivity() {
                             val feed by (if (seeAll == "shorts") model.shorts else model.home).collectAsStateWithLifecycle()
                             SeeAllScreen(
                                 stringResource(if (seeAll == "shorts") R.string.shorts else R.string.popular),
-                                feed.videos.filterNot { it.direct }, portrait = seeAll == "shorts",
+                                options.filter(feed).videos.filterNot { it.direct }, portrait = seeAll == "shorts",
                                 onBack = { seeAll = "" }, onOpen = open
                             )
                         }
@@ -624,7 +642,11 @@ class MainActivity : ComponentActivity() {
                             val feed by model.uploads.collectAsStateWithLifecycle()
                             val followed = subscriptions.any { it.url == channelUrl }
                             ChannelScreen(
-                                channelName, channelAvatar, feed, followed,
+                                channelName, channelAvatar, options.filter(feed), followed,
+                                onBlock = {
+                                    model.customize(options.copy(blocked = options.blocked + channelUrl))
+                                    channelUrl = ""
+                                },
                                 onBack = { channelUrl = "" },
                                 onFollow = {
                                     if (followed) model.removeSubscription(channelUrl)
@@ -638,13 +660,12 @@ class MainActivity : ComponentActivity() {
                         else -> when (current) {
                             Tab.HOME -> {
                                 val feed by model.home.collectAsStateWithLifecycle()
-                                val shorts by model.shorts.collectAsStateWithLifecycle()
                                 val promoHidden by model.promoHidden.collectAsStateWithLifecycle()
                                 HomeScreen(
-                                    feed, shorts, history, favourites,
+                                    options.filter(feed), shortsFeed, history.filter(options::allows), favourites,
                                     model.sections.collectAsStateWithLifecycle().value, promoHidden,
                                     category = model.category.collectAsStateWithLifecycle().value,
-                                    categoryFeed = model.categoryFeed.collectAsStateWithLifecycle().value,
+                                    categoryFeed = options.filter(model.categoryFeed.collectAsStateWithLifecycle().value),
                                     onCategory = model::selectCategory,
                                     homeSort = model.homeSort.collectAsStateWithLifecycle().value,
                                     onHomeSort = model::setHomeSort,
@@ -666,10 +687,9 @@ class MainActivity : ComponentActivity() {
                                 onChannel = { item -> openChannel(item.channelUrl, item.channel, item.avatar) }
                             )
                             Tab.SHORTS -> {
-                                val feed by model.shorts.collectAsStateWithLifecycle()
                                 Column(Modifier.fillMaxSize().statusBarsPadding()) {
                                     ScreenTitle(stringResource(R.string.shorts))
-                                    ShortsGrid(feed, { model.refreshShorts() }, open)
+                                    ShortsGrid(shortsFeed, { model.refreshShorts() }, open)
                                 }
                             }
                             Tab.SUBSCRIPTIONS -> FollowingScreen(
@@ -678,7 +698,7 @@ class MainActivity : ComponentActivity() {
                                 onRemove = { model.removeSubscription(it.url) }
                             )
                             Tab.LIBRARY -> LibraryScreen(
-                                favourites, history, libraryHistory,
+                                favourites.filter(options::allows), history.filter(options::allows), libraryHistory,
                                 onShowHistory = { libraryHistory = it },
                                 onClear = { model.clearHistory() },
                                 onOpen = open
@@ -697,6 +717,7 @@ class MainActivity : ComponentActivity() {
                     shorts = id != null && URI(url).path.startsWith("/shorts/")))
                 linkDialog = false
             }
+        }
         }
     }
 
@@ -740,7 +761,9 @@ class MainActivity : ComponentActivity() {
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     private fun SearchScreen(onOpen: (Video) -> Unit, onChannel: (Video) -> Unit) {
-        val feed by model.search.collectAsStateWithLifecycle()
+        val original by model.search.collectAsStateWithLifecycle()
+        val options = LocalOptions.current
+        val feed = remember(original, options) { options.filter(original) }
         val submittedQuery by model.query.collectAsStateWithLifecycle()
         val recent by model.recentSearches.collectAsStateWithLifecycle()
         val suggestions by model.suggestions.collectAsStateWithLifecycle()
@@ -828,7 +851,7 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
-                    listOf(R.string.all_results, R.string.videos_only, R.string.shorts).forEachIndexed { index, label ->
+                    listOf(R.string.all_results, R.string.videos_only, R.string.shorts).take(if ("SHORTS" in options.hidden) 2 else 3).forEachIndexed { index, label ->
                         GreenChip(stringResource(label), filter == index) { filter = index }
                     }
                 }
@@ -872,7 +895,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Tab(val label: Int, val icon: ImageVector) {
+internal enum class Tab(val label: Int, val icon: ImageVector) {
     HOME(R.string.home, Icons.Filled.Home),
     SHORTS(R.string.shorts, Icons.Filled.PlayArrow),
     SUBSCRIPTIONS(R.string.subscriptions, Icons.Filled.Person),
@@ -891,7 +914,7 @@ private fun BottomNavigation(current: Tab, onSelect: (Tab) -> Unit) {
             .padding(top = 8.dp, bottom = 6.dp),
         horizontalArrangement = Arrangement.SpaceEvenly
     ) {
-        Tab.entries.forEach { item ->
+        Tab.entries.filterNot { it.name in LocalOptions.current.hidden }.forEach { item ->
             val active = item == current
             val color = if (active) MaterialTheme.colorScheme.onBackground else Muted
             Column(
@@ -976,7 +999,7 @@ private fun PauseGlyph() {
 private val sortLabels = listOf(R.string.sort_relevance, R.string.sort_newest, R.string.sort_popular)
 private val homeSortLabels = listOf(R.string.sort_recommended, R.string.sort_newest, R.string.sort_popular)
 
-private val categoryLabels = listOf(
+internal val categoryLabels = listOf(
     R.string.chip_all, R.string.chip_music, R.string.chip_gaming, R.string.chip_live, R.string.chip_news,
     R.string.chip_sport, R.string.chip_podcasts, R.string.chip_movies, R.string.chip_cooking, R.string.chip_science
 )
@@ -1042,6 +1065,7 @@ private fun HomeScreen(
             if (category.isEmpty()) onRefresh() else onCategory(category)
         } else listState.animateScrollToItem(0)
     }
+    val hidden = LocalOptions.current.hidden
     val labels = categoryLabels.map { stringResource(it) }
 
     fun LazyListScope.video(video: Video, key: String) = item(key = key) {
@@ -1124,6 +1148,7 @@ private fun HomeScreen(
                             }
                         }
                         labels.forEachIndexed { index, label ->
+                            if ("category$index" in hidden) return@forEachIndexed
                             val query = if (index == 0) "" else label
                             GreenChip(label, category == query) { onCategory(query) }
                         }
@@ -1216,7 +1241,7 @@ private fun HeroPager(
 ) {
     val pager = rememberPagerState { videos.size }
     // Rotate the banner every few seconds unless the user is swiping it.
-    LaunchedEffect(pager.currentPage, videos.size, pager.isScrollInProgress) {
+    if ("motion" !in LocalOptions.current.hidden) LaunchedEffect(pager.currentPage, videos.size, pager.isScrollInProgress) {
         if (videos.size > 1 && !pager.isScrollInProgress) {
             kotlinx.coroutines.delay(7000)
             pager.animateScrollToPage((pager.currentPage + 1) % videos.size)
@@ -1364,6 +1389,7 @@ private fun ChannelScreen(
     avatar: String,
     feed: Feed,
     followed: Boolean,
+    onBlock: () -> Unit,
     onBack: () -> Unit,
     onFollow: () -> Unit,
     onRetry: () -> Unit,
@@ -1381,6 +1407,7 @@ private fun ChannelScreen(
                     if (feed.videos.isNotEmpty()) Text(stringResource(R.string.videos_count, feed.videos.size), color = Muted,
                         style = MaterialTheme.typography.bodyMedium)
                     Spacer(Modifier.height(12.dp))
+                    TextButton(onBlock) { Text(stringResource(R.string.block_channel)) }
                     if (followed) PillAction(stringResource(R.string.unsubscribe), Icons.Filled.Check, onFollow, active = true)
                     else GreenPill(stringResource(R.string.subscribe), Icons.Filled.Add, onFollow)
                 }
@@ -1506,7 +1533,6 @@ private fun VideoDetails(
             else AndroidView(
                 factory = { context ->
                     PlayerView(context).apply {
-                        keepScreenOn = true
                         controllerShowTimeoutMs = 3000
                         fadeControllerBars()
                         styleSubtitles(14f)
@@ -1520,7 +1546,10 @@ private fun VideoDetails(
                 },
                 modifier = Modifier.fillMaxSize(),
                 onRelease = { it.player = null },
-                update = { if (it.player !== controlled) it.player = controlled }
+                update = {
+                    if (it.player !== controlled) it.player = controlled
+                    it.keepScreenOn = playback.playing
+                }
             )
             if (loading && !failed) CircularProgressIndicator(Modifier.align(Alignment.Center), color = Green)
             if (hint.isNotEmpty()) Text(
@@ -1536,7 +1565,11 @@ private fun VideoDetails(
                 }
             }
         }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+        val glow = if (LocalOptions.current.ambient) {
+            Modifier.background(Brush.verticalGradient(listOf(ambientTint(video).copy(alpha = .32f), Color.Transparent),
+                endY = with(androidx.compose.ui.platform.LocalDensity.current) { 160.dp.toPx() }))
+        } else Modifier
+        LazyColumn(Modifier.fillMaxSize().then(glow), contentPadding = PaddingValues(bottom = 16.dp)) {
             if (failed) item {
                 Surface(Modifier.fillMaxWidth().padding(16.dp), shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh) {
@@ -1704,7 +1737,6 @@ private fun ShortsViewer(
         snapshotFlow { pager.settledPage to latest.size }.collect { (page, size) ->
             latest.getOrNull(page)?.let(onPage)
             onPrefetch(latest.getOrNull(page + 1))
-            onPrefetch(latest.getOrNull(page + 2))
             if (page >= size - 4) onNearEnd()
         }
     }

@@ -17,6 +17,7 @@ internal class ChunkedDataSource(private val upstream: DataSource) : DataSource 
     private var spec: DataSpec? = null
     private var position = 0L
     private var end = 0L
+    private var chunkStart = 0L
     private var chunkSize = FIRST_CHUNK
 
     override fun addTransferListener(transferListener: TransferListener) = upstream.addTransferListener(transferListener)
@@ -29,6 +30,8 @@ internal class ChunkedDataSource(private val upstream: DataSource) : DataSource 
         }
         spec = dataSpec
         position = dataSpec.position
+        if (position > total) throw androidx.media3.datasource.DataSourceException(
+            androidx.media3.common.PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
         end = if (dataSpec.length != C.LENGTH_UNSET.toLong()) minOf(total, dataSpec.position + dataSpec.length) else total
         chunkSize = FIRST_CHUNK
         if (position < end) openChunk()
@@ -37,6 +40,7 @@ internal class ChunkedDataSource(private val upstream: DataSource) : DataSource 
 
     private fun openChunk() {
         val current = spec ?: return
+        chunkStart = position
         val last = minOf(end, position + chunkSize) - 1
         chunkSize = minOf(chunkSize * 2, MAX_CHUNK)
         val uri = current.uri.buildUpon().appendQueryParameter("range", "$position-$last").build()
@@ -53,6 +57,8 @@ internal class ChunkedDataSource(private val upstream: DataSource) : DataSource 
                 position += read
                 return read
             }
+            // An empty response must go through Media3 retry limits instead of reopening forever.
+            if (position == chunkStart) throw java.io.EOFException("Empty media range at $position")
             upstream.close()
             if (position >= end) return C.RESULT_END_OF_INPUT
             openChunk()

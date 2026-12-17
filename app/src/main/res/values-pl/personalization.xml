@@ -1,0 +1,13 @@
+<resources>
+    <string name="block_channel">Zablokuj kanał</string>
+    <string name="unblock_channel">Odblokuj %1$s</string>
+    <string name="accent">Kolor akcentu</string>
+    <string name="thumbnails">Miniatury filmów</string>
+    <string name="motion">Animacje</string>
+    <string name="navigation">Nawigacja i Shorts</string>
+    <string name="categories">Kategorie na stronie głównej</string>
+    <string name="reset_profile">Resetuj rekomendacje</string>
+    <string name="reset_hint">Pomiń wcześniejsze wyświetlenia bez usuwania historii i ulubionych.</string>
+    <string-array name="palette"><item>Zielony</item><item>Niebieski</item><item>Fiolet</item><item>Koral</item></string-array>
+    <string-array name="sizes"><item>Małe</item><item>Średnie</item><item>Duże</item></string-array>
+</resources>
