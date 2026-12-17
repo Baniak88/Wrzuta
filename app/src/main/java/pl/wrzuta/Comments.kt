@@ -40,7 +40,7 @@ internal class CommentPage(val comments: List<Comment>, val disabled: Boolean, v
 internal object YouTubeComments {
     fun first(url: String): CommentPage {
         val extractor = NewPipe.getService(0).getCommentsExtractor(url)
-        extractor.fetchPage()
+        Catalog.fetch(extractor)
         val page = extractor.initialPage
         return CommentPage(page.items.map { it.comment() }, extractor.isCommentsDisabled,
             page.nextPage?.let { next -> { more(extractor, next) } })
@@ -66,9 +66,10 @@ internal object YouTubeComments {
 
 internal fun Description?.plain(): String {
     val content = this?.content.orEmpty()
-    return if (Regex("</?(a|br|b|i|p|span)\\b", RegexOption.IGNORE_CASE).containsMatchIn(content)) {
+    val text = if (Regex("</?(a|br|b|i|p|span)\\b", RegexOption.IGNORE_CASE).containsMatchIn(content)) {
         androidx.core.text.HtmlCompat.fromHtml(content, androidx.core.text.HtmlCompat.FROM_HTML_MODE_LEGACY).toString().trim()
-    } else content.trim()
+    } else content
+    return plainText(text)
 }
 
 data class CommentFeed(

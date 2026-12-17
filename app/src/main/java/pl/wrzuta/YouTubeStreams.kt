@@ -45,6 +45,7 @@ internal data class PlaybackSource(
 
 /** Extra metadata shown under the player, read from the same request that resolves the stream. */
 data class VideoDetailsInfo(
+    val title: String = "",
     val views: Long = -1,
     val likes: Long = -1,
     val uploaded: String = "",
@@ -62,7 +63,8 @@ private val inFlight = java.util.concurrent.ConcurrentHashMap.newKeySet<String>(
 /** Resolve a video ahead of time (e.g. the next autoplay item) so that it starts without waiting. */
 internal fun prefetchStream(url: String) {
     val id = youtubeVideoId(url) ?: return
-    if (recentStreams.get(id) != null || !inFlight.add(id)) return
+    val key = "${Catalog.localeKey}:$id"
+    if (recentStreams.get(key) != null || !inFlight.add(key)) return
     prefetchSlots.acquire()
     try {
         youtubeStreams(url)
@@ -71,7 +73,7 @@ internal fun prefetchStream(url: String) {
     } catch (_: Exception) {
     } finally {
         prefetchSlots.release()
-        inFlight.remove(id)
+        inFlight.remove(key)
     }
 }
 
@@ -83,30 +85,31 @@ private val pending = java.util.concurrent.ConcurrentHashMap<String, java.util.c
  */
 internal fun youtubeStreams(url: String, attempt: Int = 0): PlaybackSource {
     val id = youtubeVideoId(url) ?: error("Invalid YouTube video")
-    if (attempt != 0) return resolveStreams(id, attempt)
-    recentStreams.get(id)?.let { return it }
+    val key = "${Catalog.localeKey}:$id"
+    if (attempt != 0) return resolveStreams(id, attempt, key)
+    recentStreams.get(key)?.let { return it }
     val mine = java.util.concurrent.CompletableFuture<PlaybackSource>()
-    val running = pending.putIfAbsent(id, mine)
+    val running = pending.putIfAbsent(key, mine)
     if (running != null) {
         return try {
             running.get(30, java.util.concurrent.TimeUnit.SECONDS)
         } catch (error: InterruptedException) {
             throw error
         } catch (_: Exception) {
-            resolveStreams(id, 0)
+            resolveStreams(id, 0, key)
         }
     }
     try {
-        return resolveStreams(id, 0).also(mine::complete)
+        return resolveStreams(id, 0, key).also(mine::complete)
     } catch (error: Throwable) {
         mine.completeExceptionally(error)
         throw error
     } finally {
-        pending.remove(id, mine)
+        pending.remove(key, mine)
     }
 }
 
-private fun resolveStreams(id: String, attempt: Int): PlaybackSource {
+private fun resolveStreams(id: String, attempt: Int, key: String): PlaybackSource {
 
     // Only request the fields needed to start playback.
     val extractor = Catalog.streamExtractor("https://www.youtube.com/watch?v=$id")
@@ -150,7 +153,7 @@ private fun resolveStreams(id: String, attempt: Int): PlaybackSource {
     // Separate video + Opus audio sounds and looks better than the adaptive stream (AAC, often capped at
     // 480p), so it is the default; Auto stays one tap away and is the fallback.
     if (attempt == 0 && adaptive.isNotEmpty() && options.none { it.audioUrl != null }) {
-        return adaptive.first().copy(qualities = choices).also { recentStreams.put(id, it) }
+        return adaptive.first().copy(qualities = choices).also { recentStreams.put(key, it) }
     }
     // Start like YouTube on a phone: 720p H.264 when available, otherwise the best lower quality.
     val preferred = options.firstOrNull { (it.label.substringBefore('p').toIntOrNull() ?: 0) <= 720 } ?: muxed
@@ -160,20 +163,17 @@ private fun resolveStreams(id: String, attempt: Int): PlaybackSource {
         listOf(progressive.first()) + adaptive + progressive.drop(1)
     else adaptive + progressive
     val labelled = variants.map { it.copy(qualities = choices) }
-    return chooseVariant(labelled, attempt).also { recentStreams.put(id, it) }
+    return chooseVariant(labelled, attempt).also { recentStreams.put(key, it) }
 }
 
 private fun details(extractor: StreamExtractor): VideoDetailsInfo {
-    val description = optional { extractor.description }?.let { text ->
-        if (Regex("</?(a|br|b|i|p|span)\\b", RegexOption.IGNORE_CASE).containsMatchIn(text.content)) {
-            androidx.core.text.HtmlCompat.fromHtml(text.content, androidx.core.text.HtmlCompat.FROM_HTML_MODE_LEGACY).toString()
-        } else text.content
-    }.orEmpty().trim()
+    val description = optional { extractor.description.plain() }.orEmpty()
     val related = optional { extractor.relatedItems?.items }.orEmpty()
         .filterIsInstance<StreamInfoItem>()
         .map { with(Catalog) { it.video() } }
         .filter { youtubeVideoId(it.url) != null }
     return VideoDetailsInfo(
+        title = optional { plainText(extractor.name) }.orEmpty(),
         views = optional { extractor.viewCount } ?: -1,
         likes = optional { extractor.likeCount } ?: -1,
         uploaded = uploadedLabel(optional { extractor.uploadDate?.offsetDateTime()?.toInstant()?.toEpochMilli() },

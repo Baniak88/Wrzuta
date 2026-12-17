@@ -98,6 +98,10 @@ internal object Catalog {
                 request.headers().forEach { (name, values) ->
                     values.forEach { outgoing.addHeader(name, it) }
                 }
+                val host = outgoing.build().url.host
+                if (host == "youtube.com" || host.endsWith(".youtube.com") || host == "youtubei.googleapis.com") {
+                    outgoing.header("Accept-Language", metadataLanguage)
+                }
                 client.newCall(outgoing.build()).execute().use { response ->
                     return Response(
                         response.code, response.message, response.headers.toMultimap(),
@@ -108,14 +112,32 @@ internal object Catalog {
         }, org.schabi.newpipe.extractor.localization.Localization.fromLocale(Locale.getDefault()))
     }
 
-    fun streamExtractor(url: String) = service.getStreamExtractor(url).apply { fetchPage() }
+    // YouTubeService in NewPipe 0.27.1 advertises only en-GB. The global preference
+    // alone therefore silently falls back to English, even on a Polish phone.
+    @Volatile var metadataLanguage = "en-GB"
+        private set
+    val localeKey get() = "$metadataLanguage-$country"
+
+    fun fetch(extractor: org.schabi.newpipe.extractor.Extractor) {
+        localize(extractor)
+        extractor.fetchPage()
+    }
+
+    internal fun localize(extractor: org.schabi.newpipe.extractor.Extractor) {
+        if (metadataLanguage == "pl") {
+            extractor.forceLocalization(org.schabi.newpipe.extractor.localization.Localization("pl"))
+        }
+    }
+
+    fun streamExtractor(url: String) = service.getStreamExtractor(url).apply { fetch(this) }
 
     /** The two-letter region the catalogue currently follows, after resolving "automatic". */
     @Volatile var country: String = ""
         private set
 
     /** Content region for trending, search and categories; blank follows the phone's country. */
-    fun configure(country: String) {
+    fun configure(country: String, language: String) {
+        metadataLanguage = youtubeLanguage(language)
         val locale = Locale.getDefault()
         // The app language may be overridden, so "automatic" uses the phone's own country.
         val device = runCatching { android.content.res.Resources.getSystem().configuration.locales[0].country }.getOrNull()
@@ -130,7 +152,7 @@ internal object Catalog {
     /** Newest uploads of a channel from its lightweight feed, falling back to the channel page. */
     fun latest(url: String): List<Video> = try {
         val feed = service.getFeedExtractor(url) ?: error("No feed")
-        feed.fetchPage()
+        fetch(feed)
         feed.initialPage.items.filterIsInstance<StreamInfoItem>().map { it.video() }
     } catch (error: InterruptedException) {
         throw error
@@ -151,7 +173,7 @@ internal object Catalog {
             if (found.size >= 30) break
             try {
                 val extractor = kiosks.getExtractorById(id, null)
-                extractor.fetchPage()
+                fetch(extractor)
                 extractor.initialPage.items.filterIsInstance<StreamInfoItem>()
                     .forEach { item -> item.video().let { found.putIfAbsent(it.url, it) } }
             } catch (error: InterruptedException) {
@@ -161,7 +183,7 @@ internal object Catalog {
             }
         }
         if (found.size < 10) {
-            val term = if (Locale.getDefault().language == "pl") "nowości" else "new videos"
+            val term = if (metadataLanguage == "pl") "nowości" else "new videos"
             try {
                 searchPage(term).videos.forEach { found.putIfAbsent(it.url, it) }
             } catch (error: InterruptedException) {
@@ -217,7 +239,7 @@ internal object Catalog {
     /** Search returning a page with a continuation, so the UI can scroll endlessly like YouTube. */
     fun searchPage(query: String): ResultPage {
         val extractor = service.getSearchExtractor(query)
-        extractor.fetchPage()
+        fetch(extractor)
         val page = extractor.initialPage
         return ResultPage(page.items.filterIsInstance<StreamInfoItem>().map { it.video() },
             page.nextPage?.let { next -> { morePages(extractor, next) } })
@@ -236,23 +258,23 @@ internal object Catalog {
 
     fun uploads(url: String): List<Video> {
         val channel = service.getChannelExtractor(url)
-        channel.fetchPage()
+        fetch(channel)
         val avatar = runCatching { channel.avatars.bestImage(88) }.getOrDefault("")
         val videos = channel.tabs.firstOrNull { "videos" in it.contentFilters } ?: return emptyList()
         val extractor = service.getChannelTabExtractor(videos)
-        extractor.fetchPage()
+        fetch(extractor)
         return extractor.initialPage.items.filterIsInstance<StreamInfoItem>().map { it.video() }
             .map { if (it.avatar.isBlank()) it.copy(avatar = avatar) else it }
     }
 
     internal fun StreamInfoItem.video() = Video(
         url = url,
-        title = name,
+        title = plainText(name),
         channel = uploaderName.orEmpty(),
         channelUrl = uploaderUrl.orEmpty(),
         image = thumbnails.bestImage(320),
         duration = duration,
-        description = shortDescription.orEmpty(),
+        description = plainText(shortDescription.orEmpty()),
         shorts = isShortFormContent,
         views = viewCount,
         uploaded = uploadedLabel(runCatching { uploadDate?.offsetDateTime()?.toInstant()?.toEpochMilli() }.getOrNull(),
@@ -284,4 +306,12 @@ internal fun decodeEntities(text: String): String = entityPattern.replace(text) 
             code?.takeIf(Character::isValidCodePoint)?.let { String(Character.toChars(it)) } ?: match.value
         }
     }
+}
+
+internal fun youtubeLanguage(language: String) =
+    if (language.substringBefore('-').equals("pl", ignoreCase = true)) "pl" else "en-GB"
+
+internal fun plainText(value: String): String {
+    val decoded = if ('&' in value) decodeEntities(value) else value
+    return decoded.replace('\u00a0', ' ').trim()
 }

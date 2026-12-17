@@ -38,8 +38,8 @@ abstract class LibraryDao {
     @Query("UPDATE videos SET favourite = NOT favourite WHERE url = :url")
     abstract suspend fun flipFavourite(url: String)
 
-    @Query("UPDATE videos SET watchedAt = :timestamp WHERE url = :url")
-    abstract suspend fun updateHistory(url: String, timestamp: Long)
+    @Query("UPDATE videos SET watchedAt = :timestamp, title = :title WHERE url = :url")
+    abstract suspend fun updateHistory(url: String, timestamp: Long, title: String)
 
     @Transaction
     open suspend fun favourite(video: Video) {
@@ -50,7 +50,7 @@ abstract class LibraryDao {
     @Transaction
     open suspend fun watched(video: Video) {
         insertVideo(video.copy(favourite = false, watchedAt = 0))
-        updateHistory(video.url, System.currentTimeMillis())
+        updateHistory(video.url, System.currentTimeMillis(), video.title)
     }
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -184,7 +184,7 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
     val shortsSession = MutableStateFlow<ShortsSession?>(null)
     private var warming: Pair<String, kotlinx.coroutines.Deferred<ResultPage>>? = null
     val suggestions = MutableStateFlow<List<String>>(emptyList())
-    private val homeCache = java.io.File(app.cacheDir, "home-feed.json")
+    private fun homeCache() = java.io.File(getApplication<Application>().cacheDir, "home-${Catalog.localeKey}.json")
     private var nextSearch: (() -> ResultPage)? = null
     private var shortsRequested = false
     private var suggestJob: kotlinx.coroutines.Job? = null
@@ -208,12 +208,13 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
     val homeSort = MutableStateFlow(preferences.getInt("home_sort", 0))
 
     init {
-        Catalog.configure(region.value)
+        Catalog.configure(region.value, language.value.ifBlank { app.resources.configuration.locales[0].language })
+        val homeCache = homeCache()
         viewModelScope.launch {
             val cached = withContext(Dispatchers.IO) {
                 if (homeCache.lastModified() > options.value.resetAt) FeedCache.read(homeCache) else emptyList()
             }
-            if (cached.isNotEmpty() && home.value.videos.size <= 1) {
+            if (homeCache == homeCache() && cached.isNotEmpty() && home.value.videos.size <= 1) {
                 home.value = home.value.copy(videos = (listOf(Catalog.sample) + cached).distinctBy(Video::url))
             }
             // Warm up YouTube extraction (player code, client keys) before the first tap.
@@ -273,10 +274,29 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
     fun setRegion(code: String) {
         preferences.edit { putString("region", code) }
         region.value = code
-        Catalog.configure(code)
+        refreshLocale(Catalog.metadataLanguage)
+    }
+
+    fun syncLanguage(language: String) {
+        if (youtubeLanguage(language) != Catalog.metadataLanguage) refreshLocale(language)
+    }
+
+    private fun refreshLocale(language: String) {
+        Catalog.configure(region.value, language)
+        home.value = Feed()
+        warming?.second?.cancel()
+        warming = null
+        searchJob?.cancel()
+        moreJob?.cancel()
+        suggestJob?.cancel()
+        search.value = Feed()
+        suggestions.value = emptyList()
+        details.value = null
+        loadComments(null)
         searchResults.clear()
         categoryResults.clear()
         suggestionCache.clear()
+        if (query.value.isNotBlank()) searchFor(query.value)
         if (category.value.isNotEmpty()) selectCategory(category.value)
         refreshHome()
         refreshShorts()
@@ -360,7 +380,7 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
             suggestions.value = emptyList()
             return
         }
-        val key = term.lowercase(java.util.Locale.ROOT)
+        val key = Catalog.localeKey + ":" + term.lowercase(java.util.Locale.ROOT)
         suggestionCache.get(key)?.let {
             suggestions.value = it
             return
@@ -434,6 +454,7 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun loadHome() = viewModelScope.launch {
+        val homeCache = homeCache()
         homeRefreshedAt = System.currentTimeMillis()
         val shown = home.value.videos.ifEmpty { listOf(Catalog.sample) }
         home.value = Feed(shown, loading = true)
@@ -593,7 +614,7 @@ class WrzutaModel(app: Application) : AndroidViewModel(app) {
         val term = text.trim()
         if (term.isEmpty()) return
         if (query.value == term && search.value.loading) return
-        val key = term.lowercase(java.util.Locale.ROOT)
+        val key = Catalog.localeKey + ":" + term.lowercase(java.util.Locale.ROOT)
         query.value = term
         val recent = recentSearches.value.filterNot { it.equals(term, ignoreCase = true) }
         recentSearches.value = (listOf(term) + recent).take(12)

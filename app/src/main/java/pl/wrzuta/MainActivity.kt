@@ -110,6 +110,7 @@ class MainActivity : ComponentActivity() {
     override fun attachBaseContext(base: android.content.Context) {
         val tag = base.getSharedPreferences("display", 0).getString("language", "").orEmpty()
         if (tag.isEmpty()) {
+            java.util.Locale.setDefault(base.resources.configuration.locales[0])
             super.attachBaseContext(base)
             return
         }
@@ -121,6 +122,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        model.syncLanguage(resources.configuration.locales[0].language)
         enableEdgeToEdge()
         pip = isInPictureInPictureMode
         connection = MediaController.Builder(
@@ -203,11 +205,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun play(video: Video, source: PlaybackSource, player: Player, position: Long = 0L) {
+        val localized = video.copy(title = source.details.title.ifBlank { video.title })
         val item = MediaItem.Builder()
             .setUri(source.url)
             .setMediaId(video.url)
             .setMediaMetadata(
-                MediaMetadata.Builder().setTitle(video.title).setArtist(video.channel)
+                MediaMetadata.Builder().setTitle(localized.title).setArtist(video.channel)
                     .setArtworkUri(video.image.takeIf(String::isNotBlank)?.toUri())
                     .setExtras(source.audioUrl?.let { Bundle().apply { putString(SEPARATE_AUDIO_URL, it) } })
                     .build()
@@ -236,8 +239,8 @@ class MainActivity : ComponentActivity() {
         player.setMediaItem(item.build(), position)
         player.prepare()
         player.play()
-        model.nowPlaying.value = video
-        model.watched(video)
+        model.nowPlaying.value = localized
+        model.watched(localized)
     }
 
     private fun directSource(video: Video): PlaybackSource {
@@ -1592,7 +1595,7 @@ private fun VideoDetails(
             }
             item {
                 Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp)) {
-                    Text(video.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text(info?.title?.ifBlank { null } ?: video.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     val meta = listOfNotNull(
                         viewsLabel(info?.views?.takeIf { it >= 0 } ?: video.views).ifBlank { null },
                         uploadedText(info?.uploaded?.ifBlank { null } ?: video.uploaded).ifBlank { null }
@@ -1641,12 +1644,6 @@ private fun VideoDetails(
                     shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     onClick = { expanded = !expanded }) {
                     Column(Modifier.padding(14.dp)) {
-                        val stats = listOfNotNull(
-                            viewsLabel(info?.views?.takeIf { it >= 0 } ?: video.views).ifBlank { null },
-                            uploadedText(info?.uploaded?.ifBlank { null } ?: video.uploaded).ifBlank { null }
-                        ).joinToString("  ")
-                        if (stats.isNotBlank()) Text(stats, Modifier.padding(bottom = 4.dp), fontWeight = FontWeight.Bold,
-                            style = MaterialTheme.typography.bodyMedium)
                         val shown = if (expanded) description
                         else description.lines().map(String::trim).filter { it.isNotEmpty() && it.trim('.', '…').isNotEmpty() }
                             .joinToString("\n")
