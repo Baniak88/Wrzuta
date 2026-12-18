@@ -4,6 +4,8 @@ package pl.wrzuta
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -24,14 +26,13 @@ class PlaybackService : MediaSessionService() {
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
-        // Short range requests keep YouTube downloads at full speed (see ChunkedDataSource).
+        watchNetwork()
+        // Short range requests keep YouTube downloads at full speed (see ChunkedDataSource). The player
+        // shares the extractor's address family: stream URLs only work from the address that got them.
         val data = ChunkedDataSource.Factory(
             androidx.media3.datasource.DefaultDataSource.Factory(
                 this,
-                androidx.media3.datasource.DefaultHttpDataSource.Factory()
-                    .setAllowCrossProtocolRedirects(false)
-                    .setConnectTimeoutMs(10_000)
-                    .setReadTimeoutMs(15_000)
+                androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(YouTubeRoute.playerClient)
             )
         )
         val sources = DefaultMediaSourceFactory(data)
@@ -62,9 +63,29 @@ class PlaybackService : MediaSessionService() {
         session = MediaSession.Builder(this, player).setSessionActivity(controls).build()
     }
 
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
+    /** Forgets the IPv6/IPv4 fallback when the phone switches network, e.g. from mobile data to Wi-Fi. */
+    private fun watchNetwork() {
+        val connectivity = getSystemService(ConnectivityManager::class.java) ?: return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            private var current: Network? = null
+
+            override fun onAvailable(network: Network) {
+                if (current != null && current != network) YouTubeRoute.networkChanged()
+                current = network
+            }
+        }
+        if (runCatching { connectivity.registerDefaultNetworkCallback(callback) }.isSuccess) networkCallback = callback
+    }
+
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
     override fun onDestroy() {
+        networkCallback?.let { callback ->
+            runCatching { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(callback) }
+        }
+        networkCallback = null
         session?.run {
             player.release()
             release()

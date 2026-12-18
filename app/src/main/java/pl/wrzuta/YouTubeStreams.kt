@@ -109,10 +109,32 @@ internal fun youtubeStreams(url: String, attempt: Int = 0): PlaybackSource {
     }
 }
 
+/**
+ * Opens the video page. When YouTube refuses this network's address with a bot check (common on
+ * mobile data, where one IPv4 address is shared by many users), tries IPv6 and IPv4 on their own.
+ */
+private fun openStream(id: String): StreamExtractor {
+    val url = "https://www.youtube.com/watch?v=$id"
+    try {
+        return Catalog.streamExtractor(url)
+    } catch (error: Exception) {
+        if (error is InterruptedException || !botCheck(error)) throw error
+        for (family in YouTubeRoute.alternatives()) {
+            try {
+                return YouTubeRoute.using(family) { Catalog.streamExtractor(url) }
+            } catch (interrupted: InterruptedException) {
+                throw interrupted
+            } catch (_: Exception) {
+            }
+        }
+        throw error
+    }
+}
+
 private fun resolveStreams(id: String, attempt: Int, key: String): PlaybackSource {
 
     // Only request the fields needed to start playback.
-    val extractor = Catalog.streamExtractor("https://www.youtube.com/watch?v=$id")
+    val extractor = openStream(id)
     val info = details(extractor)
     val captions = optional { extractor.getSubtitles(MediaFormat.VTT) }.orEmpty().mapNotNull { track ->
         val captionUrl = track.httpsUrl() ?: return@mapNotNull null
@@ -203,10 +225,10 @@ private fun Stream.progressiveUrl(): String? = httpsUrl().takeIf { deliveryMetho
 
 /** Errors that another request will not fix: the video itself is restricted or gone. */
 internal fun blocked(error: Throwable): Boolean =
-    error is org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
+    error is org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException && !botCheck(error)
 
 /** A message that says why a YouTube video cannot be played, instead of a generic failure. */
-internal fun failureMessage(error: Throwable): Int = when (error) {
+internal fun failureMessage(error: Throwable): Int = if (botCheck(error)) R.string.error_bot_check else when (error) {
     is org.schabi.newpipe.extractor.exceptions.AgeRestrictedContentException -> R.string.error_age_restricted
     is org.schabi.newpipe.extractor.exceptions.GeographicRestrictionException -> R.string.error_region
     is org.schabi.newpipe.extractor.exceptions.PrivateContentException -> R.string.error_private
