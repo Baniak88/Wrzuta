@@ -3,7 +3,6 @@ package pl.wrzuta
 import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
-import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
@@ -16,7 +15,6 @@ import org.schabi.newpipe.extractor.search.SearchExtractor
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import java.net.URI
 import java.util.Locale
-import java.util.concurrent.TimeUnit
 
 @Entity(tableName = "videos")
 data class Video(
@@ -84,11 +82,7 @@ internal object Catalog {
 
     init {
         NewPipe.init(object : Downloader() {
-            private val client = OkHttpClient.Builder()
-                .callTimeout(18, TimeUnit.SECONDS)
-                .connectionPool(okhttp3.ConnectionPool(8, 5, TimeUnit.MINUTES))
-                .retryOnConnectionFailure(true)
-                .build()
+            private val client = YouTubeRoute.client
 
             override fun execute(request: Request): Response {
                 val method = request.httpMethod()
