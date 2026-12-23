@@ -315,12 +315,15 @@ class MainActivity : ComponentActivity() {
             var streamFailed by remember { mutableStateOf(false) }
             // Why the last video could not be opened: a message resource and the technical cause.
             var failure by remember { mutableStateOf<Pair<String, String>?>(null) }
+            // Set when YouTube refuses this network a stream: its own embedded player takes over.
+            var embedded by remember { mutableStateOf<EmbeddedVideo?>(null) }
             var homeReselect by remember { mutableIntStateOf(0) }
             var currentSource by remember { mutableStateOf<Pair<String, PlaybackSource>?>(null) }
 
             LaunchedEffect(selected?.url, player, retry) {
                 streamFailed = false
                 failure = null
+                embedded = null
                 val video = selected ?: return@LaunchedEffect
                 val session = player ?: return@LaunchedEffect
                 val position = seekOnRetry
@@ -343,7 +346,8 @@ class MainActivity : ComponentActivity() {
                         try {
                             youtubeStreams(video.url, attempt)
                         } catch (error: Exception) {
-                            if (error is CancellationException || blocked(error)) throw error
+                            // After a bot check every address was already tried; more requests only prolong the block.
+                            if (error is CancellationException || blocked(error) || botCheck(error)) throw error
                             kotlinx.coroutines.delay(450)
                             youtubeStreams(video.url, attempt + 1)
                         }
@@ -365,6 +369,13 @@ class MainActivity : ComponentActivity() {
                     failure = failureText(error) to listOfNotNull(error::class.simpleName, error.message?.take(120))
                         .joinToString(": ")
                     fullscreen = false
+                    if (botCheck(error) && !video.direct && model.shortsSession.value == null) {
+                        // Whatever played before must not sound over the embedded player.
+                        session.stop()
+                        session.clearMediaItems()
+                        embedded = EmbeddedVideo(video.url, position / 1000)
+                        model.watched(video)
+                    }
                     // Keep somewhere to go next: similar videos found by the title.
                     if (details == null && !video.direct) model.details.value = runCatching {
                         withContext(Dispatchers.IO) {
@@ -613,6 +624,8 @@ class MainActivity : ComponentActivity() {
                             loading = resolving || player == null || (playback.mediaId == video.url && playback.buffering),
                             failed = streamFailed || (playback.mediaId == video.url && playback.error),
                             failure = failure,
+                            embedded = embedded?.takeIf { it.url == video.url },
+                            onOpenLink = ::openExternally,
                             onOpenExternally = { openExternally(video.url) },
                             autoplay = autoplay,
                             onAutoplay = model::setAutoplay,
@@ -1495,6 +1508,8 @@ private fun VideoDetails(
     loading: Boolean,
     failed: Boolean,
     failure: Pair<String, String>?,
+    embedded: EmbeddedVideo?,
+    onOpenLink: (String) -> Unit,
     onOpenExternally: () -> Unit,
     autoplay: Boolean,
     onAutoplay: (Boolean) -> Unit,
@@ -1531,7 +1546,12 @@ private fun VideoDetails(
     }
     val ratio = if (video.shorts) .78f else 16f / 9f
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        Box(Modifier.fillMaxWidth().aspectRatio(ratio).background(Color.Black)) {
+        // YouTube's player must stay uncovered, so its minimize button sits above it.
+        if (embedded != null) IconButton(onBack, Modifier.padding(4.dp)) {
+            Icon(Icons.Filled.KeyboardArrowDown, stringResource(R.string.minimize), Modifier.size(30.dp))
+        }
+        if (embedded != null) YouTubeEmbed(embedded, onOpenLink, Modifier.fillMaxWidth().aspectRatio(ratio))
+        else Box(Modifier.fillMaxWidth().aspectRatio(ratio).background(Color.Black)) {
             if (player == null || failed) Artwork(video.artwork(large = true), Modifier.fillMaxSize())
             else AndroidView(
                 factory = { context ->
@@ -1578,11 +1598,11 @@ private fun VideoDetails(
                     color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                     Column(Modifier.padding(16.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.Warning, null, tint = Color(0xFFFF8A65))
-                            Text(failure?.first ?: stringResource(if (video.direct) R.string.playback_error else R.string.error_playback_youtube),
+                            Icon(if (embedded != null) Icons.Filled.Info else Icons.Filled.Warning, null, tint = Color(0xFFFF8A65))
+                            Text(if (embedded != null) stringResource(R.string.embedded_player) else failure?.first ?: stringResource(if (video.direct) R.string.playback_error else R.string.error_playback_youtube),
                                 Modifier.padding(start = 12.dp), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                         }
-                        failure?.second?.takeIf(String::isNotBlank)?.let {
+                        failure?.second?.takeIf { it.isNotBlank() && embedded == null }?.let {
                             Text(it, Modifier.padding(top = 6.dp, start = 36.dp), color = Muted,
                                 style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }

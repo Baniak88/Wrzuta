@@ -4,7 +4,7 @@ Wrzuta is a native Android video discovery and playback app. Search YouTube’s 
 
 ## Install and build
 
-Download `Wrzuta-<version>.apk` (for example `Wrzuta-1.22.apk`) from [GitHub Releases](https://github.com/Baniak88/Wrzuta/releases) and open it on an Android 8.0 or newer device. Android may ask you to allow the app you used to open the APK to install it. From 1.10 on, release APKs are signed with one fixed key (the `WRZUTA_KEYSTORE` and `WRZUTA_KEYSTORE_PASSWORD` repository secrets), so each new version installs as an update. Versions up to 1.9 were signed with a different key on every build: uninstall them once before installing 1.10.
+Download `Wrzuta-<version>.apk` (for example `Wrzuta-1.23.apk`) from [GitHub Releases](https://github.com/Baniak88/Wrzuta/releases) and open it on an Android 8.0 or newer device. Android may ask you to allow the app you used to open the APK to install it. From 1.10 on, release APKs are signed with one fixed key (the `WRZUTA_KEYSTORE` and `WRZUTA_KEYSTORE_PASSWORD` repository secrets), so each new version installs as an update. Versions up to 1.9 were signed with a different key on every build: uninstall them once before installing 1.10.
 
 Install JDK 17 or 21, Android SDK Platform 35 and Build Tools 35.0.0. Set `ANDROID_HOME` or put `sdk.dir` in an untracked `local.properties` file. Then run:
 
@@ -14,6 +14,10 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
 The repository pins Gradle 8.11.1, Android Gradle Plugin 8.9.3, Kotlin 2.1.21, Compose BOM 2025.05.01, Media3 1.7.1, Room 2.7.2 and NewPipe Extractor v0.27.1.
+
+## Changes in 1.23
+
+When YouTube refuses every address of the network with a bot check, the watch page now opens the video in YouTube's own embedded player instead of stopping at an error. Background audio, picture-in-picture, Wrzuta's quality choice and autoplay of the next video are not available there. YouTube can also refuse the embedded player; the card then offers the YouTube app and another try. Shorts still show the error. The app no longer repeats refused requests, which only prolonged the block.
 
 ## Changes in 1.22
 
