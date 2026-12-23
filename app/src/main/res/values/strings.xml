@@ -130,6 +130,11 @@
     <string name="error_private">This video is private.</string>
     <string name="error_unavailable">This video is unavailable on YouTube.</string>
     <string name="error_bot_check">YouTube is blocking this network\'s address and asks to confirm you\'re not a bot. This often happens on mobile data, where many people share one address. Connect to Wi-Fi, or turn airplane mode on and off to get a new address, then try again.</string>
+    <string name="mirror_used">YouTube is blocking this network. The video plays through a public Piped or Invidious server.</string>
+    <string name="use_mirrors">When blocked, use Piped and Invidious</string>
+    <string name="use_mirrors_hint">When YouTube blocks your network, Wrzuta asks several public servers at once and plays from the first that answers. Their owners then see your IP address and the video you watch.</string>
+    <string name="use_embed">If that fails, use YouTube\'s player</string>
+    <string name="embedded_player">YouTube is blocking this network\'s address, so the video opens in YouTube\'s own player. Background audio, Wrzuta\'s quality choice and autoplay do not work there. If this player also asks you to sign in, open the video in YouTube, or change network and try again.</string>
     <string name="error_network">No connection to YouTube. Check your internet and try again.</string>
     <string name="error_playback_youtube">YouTube did not provide this video. Try again or open it in YouTube.</string>
     <string name="open_in_youtube">Open in YouTube</string>

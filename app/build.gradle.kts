@@ -12,8 +12,8 @@ android {
         applicationId = "pl.wrzuta"
         minSdk = 26
         targetSdk = 35
-        versionCode = 23
-        versionName = "1.22"
+        versionCode = 25
+        versionName = "1.24"
     }
     // A fixed key from the WRZUTA_KEYSTORE secret keeps every CI-built APK installable as an update.
     // Without it (local builds) Android's per-machine debug key is used.
@@ -57,4 +57,5 @@ dependencies {
     implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

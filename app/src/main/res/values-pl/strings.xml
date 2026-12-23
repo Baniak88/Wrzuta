@@ -132,6 +132,11 @@
     <string name="error_private">Ten film jest prywatny.</string>
     <string name="error_unavailable">Ten film jest niedostępny w YouTube.</string>
     <string name="error_bot_check">YouTube blokuje adres tej sieci i prosi o potwierdzenie, że nie jesteś botem. Zdarza się to często w sieci komórkowej, gdzie wiele osób dzieli jeden adres. Połącz się z Wi-Fi albo włącz i wyłącz tryb samolotowy, aby dostać nowy adres, i spróbuj ponownie.</string>
+    <string name="mirror_used">YouTube blokuje tę sieć. Film gra przez publiczny serwer Piped lub Invidious.</string>
+    <string name="use_mirrors">Przy blokadzie użyj Piped i Invidious</string>
+    <string name="use_mirrors_hint">Gdy YouTube blokuje Twoją sieć, Wrzuta pyta kilka publicznych serwerów naraz i gra z pierwszego, który odpowie. Ich właściciele widzą wtedy Twój adres IP i oglądany film.</string>
+    <string name="use_embed">Gdy to zawiedzie, użyj odtwarzacza YouTube</string>
+    <string name="embedded_player">YouTube blokuje adres tej sieci, dlatego film otwiera się w odtwarzaczu YouTube. Dźwięk w tle, wybór jakości w Wrzucie i autoodtwarzanie wtedy nie działają. Jeśli i ten odtwarzacz prosi o zalogowanie, otwórz film w YouTube albo zmień sieć i spróbuj ponownie.</string>
     <string name="error_network">Brak połączenia z YouTube. Sprawdź internet i spróbuj ponownie.</string>
     <string name="error_playback_youtube">YouTube nie udostępnił tego filmu. Spróbuj ponownie albo otwórz go w YouTube.</string>
     <string name="open_in_youtube">Otwórz w YouTube</string>
