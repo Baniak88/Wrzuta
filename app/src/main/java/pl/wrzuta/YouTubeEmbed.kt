@@ -14,6 +14,7 @@ import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -39,11 +40,14 @@ internal fun embedPage(video: EmbeddedVideo, language: String): String? {
     val id = youtubeVideoId(video.url) ?: return null
     val hl = language.takeIf { it.matches(Regex("[a-zA-Z]{2,3}")) } ?: "en"
     val source = "https://www.youtube.com/embed/$id?autoplay=1&amp;playsinline=1&amp;rel=0&amp;hl=$hl" +
-        "&amp;start=${video.startSeconds.coerceAtLeast(0)}&amp;origin=$EMBED_ORIGIN"
+        "&amp;start=${video.startSeconds.coerceAtLeast(0)}&amp;enablejsapi=1&amp;origin=$EMBED_ORIGIN"
     return """<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>html,body{margin:0;height:100%;background:#000;overflow:hidden}iframe{border:0;width:100%;height:100%}</style></head>
-<body><iframe src="$source" allow="autoplay; encrypted-media; fullscreen" allowfullscreen
-referrerpolicy="strict-origin-when-cross-origin"></iframe></body></html>"""
+<body><iframe id="p" src="$source" allow="autoplay; encrypted-media; fullscreen" allowfullscreen
+referrerpolicy="strict-origin-when-cross-origin"></iframe>
+<script>var player;function onYouTubeIframeAPIReady(){player=new YT.Player('p')}
+function seconds(){return player&&player.getCurrentTime?Math.floor(player.getCurrentTime()||0):0}</script>
+<script src="https://www.youtube.com/iframe_api"></script></body></html>"""
 }
 
 /**
@@ -52,15 +56,30 @@ referrerpolicy="strict-origin-when-cross-origin"></iframe></body></html>"""
  */
 @SuppressLint("SetJavaScriptEnabled") // The page is built here and only frames youtube.com.
 @Composable
-internal fun YouTubeEmbed(video: EmbeddedVideo, onOpenExternally: (String) -> Unit, modifier: Modifier = Modifier) {
+internal fun YouTubeEmbed(
+    video: EmbeddedVideo,
+    onOpenExternally: (String) -> Unit,
+    onPosition: (Long) -> Unit,
+    modifier: Modifier = Modifier
+) {
     val activity = LocalActivity.current ?: return
     val openLink by rememberUpdatedState(onOpenExternally)
+    val report by rememberUpdatedState(onPosition)
     key(video) {
         var web by remember { mutableStateOf<WebView?>(null) }
         var isFullscreen by remember { mutableStateOf(false) }
         val fullscreen = remember { EmbedFullscreen(activity) { isFullscreen = it } }
         LifecycleEventEffect(Lifecycle.Event.ON_STOP) { web?.onPause() }
         LifecycleEventEffect(Lifecycle.Event.ON_START) { web?.onResume() }
+        // Remembered so that Wrzuta's own player can continue from the same place.
+        LaunchedEffect(web) {
+            while (web != null) {
+                kotlinx.coroutines.delay(2_000)
+                web?.evaluateJavascript("window.seconds?seconds():0") { value ->
+                    value?.toDoubleOrNull()?.toLong()?.takeIf { it > 0 }?.let(report)
+                }
+            }
+        }
         AndroidView(
             factory = { context ->
                 WebView(context).apply {

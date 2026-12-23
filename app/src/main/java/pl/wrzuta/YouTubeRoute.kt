@@ -5,6 +5,8 @@ import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import okhttp3.Dns
 import okhttp3.OkHttpClient
 
@@ -31,6 +33,8 @@ internal object YouTubeRoute {
     private val dns = object : Dns {
         override fun lookup(hostname: String): List<InetAddress> {
             val all = Dns.SYSTEM.lookup(hostname)
+            // Other servers (Piped, Invidious) may exist only on the other address family.
+            if (!youtubeHost(hostname)) return all
             val wanted = trying.get() ?: family
             val chosen = filterFamily(all, wanted)
             if (chosen.isEmpty()) throw UnknownHostException("$hostname has no ${wanted.name} address on this network")
@@ -54,6 +58,22 @@ internal object YouTubeRoute {
         .connectionPool(okhttp3.ConnectionPool(4, 1, TimeUnit.MINUTES))
         .build()
 
+    /** Counts network switches, so that a refused video can be tried again on the new address. */
+    val changes = MutableStateFlow(0)
+
+    @Volatile private var blockedUntil = 0L
+
+    /** Every address was refused a moment ago; asking YouTube again now would only prolong the block. */
+    val recentlyBlocked get() = System.currentTimeMillis() < blockedUntil
+
+    fun blocked() {
+        blockedUntil = System.currentTimeMillis() + 5 * 60_000L
+    }
+
+    fun accepted() {
+        blockedUntil = 0
+    }
+
     /** Families to try after a bot check, the current one excluded. */
     fun alternatives(): List<IpFamily> = listOf(IpFamily.V6, IpFamily.V4).filter { it != family }
 
@@ -74,6 +94,9 @@ internal object YouTubeRoute {
 
     /** The phone moved to another network (for example from mobile data to Wi-Fi): start fresh. */
     fun networkChanged() {
+        blockedUntil = 0
+        Mirrors.networkChanged()
+        changes.update { it + 1 }
         if (family == IpFamily.ANY) return
         family = IpFamily.ANY
         evict()
@@ -84,6 +107,9 @@ internal object YouTubeRoute {
         playerClient.connectionPool.evictAll()
     }
 }
+
+internal fun youtubeHost(host: String) =
+    listOf("youtube.com", "googlevideo.com", "googleapis.com", "ytimg.com").any { host == it || host.endsWith(".$it") }
 
 internal fun filterFamily(addresses: List<InetAddress>, family: IpFamily): List<InetAddress> = when (family) {
     IpFamily.ANY -> addresses

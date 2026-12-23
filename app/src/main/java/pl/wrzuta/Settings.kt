@@ -128,6 +128,9 @@ internal fun SettingsScreen(
                         Text(stringResource(R.string.autoplay), Modifier.weight(1f))
                         Switch(autoplay, onAutoplay, colors = SwitchDefaults.colors(checkedTrackColor = Green, checkedThumbColor = Color.White))
                     }
+                    Toggle(stringResource(R.string.use_mirrors), "mirrors" !in options.hidden) { model.customize(options.toggle("mirrors")) }
+                    Text(stringResource(R.string.use_mirrors_hint), color = Muted, style = MaterialTheme.typography.bodySmall)
+                    Toggle(stringResource(R.string.use_embed), "embed" !in options.hidden) { model.customize(options.toggle("embed")) }
                 }
             }
             item {

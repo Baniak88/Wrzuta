@@ -17,7 +17,12 @@ The repository pins Gradle 8.11.1, Android Gradle Plugin 8.9.3, Kotlin 2.1.21, C
 
 ## Changes in 1.23
 
-When YouTube refuses every address of the network with a bot check, the watch page now opens the video in YouTube's own embedded player instead of stopping at an error. Background audio, picture-in-picture, Wrzuta's quality choice and autoplay of the next video are not available there. YouTube can also refuse the embedded player; the card then offers the YouTube app and another try. Shorts still show the error. The app no longer repeats refused requests, which only prolonged the block.
+When YouTube refuses every address of the network with a bot check:
+
+- Wrzuta asks several public Piped and Invidious servers at the same time and plays the video in its own player from the first one whose stream opens. The server lists come from both projects, with a bundled list as fallback. The servers asked see your IP address and the video id; they are contacted only after a bot check, and Settings > Playback can turn them off.
+- If none works, the watch page opens YouTube's own embedded player. Background audio, picture-in-picture, Wrzuta's quality choice and autoplay of the next video are not available there. This can be turned off too. Shorts show the error instead.
+- After the phone changes network, a refused video is tried again by itself and continues in Wrzuta's player from the same place.
+- Refused requests are no longer repeated, which only prolonged the block.
 
 ## Changes in 1.22
 

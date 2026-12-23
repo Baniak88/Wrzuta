@@ -2,6 +2,10 @@ package pl.wrzuta
 
 import java.net.URI
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import org.schabi.newpipe.extractor.MediaFormat
 import org.schabi.newpipe.extractor.stream.AudioTrackType
 import org.schabi.newpipe.extractor.stream.DeliveryMethod
@@ -40,7 +44,9 @@ internal data class PlaybackSource(
     val details: VideoDetailsInfo = VideoDetailsInfo(),
     val label: String = "",
     /** Selectable progressive qualities; adaptive (HLS/DASH) sources switch tracks in the player instead. */
-    val qualities: List<PlaybackSource> = emptyList()
+    val qualities: List<PlaybackSource> = emptyList(),
+    /** Served by a public Piped or Invidious server instead of YouTube. */
+    val mirror: Boolean = false
 )
 
 /** Extra metadata shown under the player, read from the same request that resolves the stream. */
@@ -116,18 +122,45 @@ internal fun youtubeStreams(url: String, attempt: Int = 0): PlaybackSource {
 private fun openStream(id: String): StreamExtractor {
     val url = "https://www.youtube.com/watch?v=$id"
     try {
-        return Catalog.streamExtractor(url)
+        return Catalog.streamExtractor(url).also { YouTubeRoute.accepted() }
     } catch (error: Exception) {
         if (error is InterruptedException || !botCheck(error)) throw error
         for (family in YouTubeRoute.alternatives()) {
             try {
-                return YouTubeRoute.using(family) { Catalog.streamExtractor(url) }
+                return YouTubeRoute.using(family) { Catalog.streamExtractor(url) }.also { YouTubeRoute.accepted() }
             } catch (interrupted: InterruptedException) {
                 throw interrupted
             } catch (_: Exception) {
             }
         }
+        YouTubeRoute.blocked()
         throw error
+    }
+}
+
+/**
+ * What the player opens: YouTube's own stream, or, when YouTube refuses this network and [mirrors]
+ * are allowed, the same video from the fastest public Piped or Invidious server.
+ */
+internal suspend fun playableSource(url: String, attempt: Int, mirrors: Boolean): PlaybackSource {
+    val id = youtubeVideoId(url) ?: error("Invalid YouTube video")
+    val mirrorsFirst = mirrors && YouTubeRoute.recentlyBlocked
+    if (mirrorsFirst) Mirrors.find(id, avoidLast = attempt > 0)?.let { return it }
+    return try {
+        withContext(Dispatchers.IO) {
+            // One quiet second try with a fresh request before an error is shown.
+            try {
+                youtubeStreams(url, attempt)
+            } catch (error: Exception) {
+                // After a bot check every address was already tried; more requests only prolong the block.
+                if (error is CancellationException || blocked(error) || botCheck(error)) throw error
+                delay(450)
+                youtubeStreams(url, attempt + 1)
+            }
+        }
+    } catch (error: Exception) {
+        if (error is CancellationException || !mirrors || mirrorsFirst || !botCheck(error)) throw error
+        Mirrors.find(id, avoidLast = attempt > 0) ?: throw error
     }
 }
 

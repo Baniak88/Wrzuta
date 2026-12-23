@@ -10,6 +10,7 @@ class YouTubeEmbedTest {
         assertTrue("https://www.youtube.com/embed/KLnnLXT9gNQ?autoplay=1" in page)
         assertTrue("hl=pl" in page)
         assertTrue("start=75" in page)
+        assertTrue("enablejsapi=1" in page)
         assertTrue("origin=https://pl.wrzuta" in page)
     }
 
