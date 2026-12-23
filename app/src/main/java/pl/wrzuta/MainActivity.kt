@@ -1768,6 +1768,14 @@ private fun ShortsViewer(
             if (page >= size - 4) onNearEnd()
         }
     }
+    // Like YouTube: the screen stays on while Shorts play or load, and may dim once paused. It is set for the
+    // whole viewer, not one page's player, so it also holds while swiping to the next Short.
+    val view = androidx.compose.ui.platform.LocalView.current
+    val awake = !failed && (playback.playing || loading)
+    DisposableEffect(view, awake) {
+        view.keepScreenOn = awake
+        onDispose { view.keepScreenOn = false }
+    }
     var progress by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(player, playback.playing, playback.mediaId) {
         while (player != null) {
